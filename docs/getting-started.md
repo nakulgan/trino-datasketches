@@ -21,16 +21,21 @@ nav_order: 2
 mvn clean package -DskipTests
 ```
 
-This produces a fat jar at `target/trino-datasketches-plugin.jar` (~30 MB) containing the plugin and all its dependencies.
+This produces a fat jar at `target/trino-datasketches-plugin.jar` (~3.5 MB) containing the plugin and all its dependencies.
 
 ## Install
 
 Copy the plugin jar into a new directory under your Trino plugin path:
 
 ```bash
-mkdir -p /usr/lib/trino/plugin/datasketches
-cp target/trino-datasketches-plugin.jar /usr/lib/trino/plugin/datasketches/
+mkdir -p /usr/lib/trino/plugin/datasketches-functions
+cp target/trino-datasketches-plugin.jar /usr/lib/trino/plugin/datasketches-functions/
 ```
+
+{: .warning }
+**Use a folder of its own.** Trino 480 and later ship a built-in plugin in `plugin/datasketches`. Copying this jar there mixes the two and makes queries fail with `NoSuchMethodError`. If you installed an earlier version in that folder, move it when you upgrade Trino.
+
+The two work side by side. The built-in one only merges and estimates existing Theta sketches, and both read the same Theta format.
 
 Restart Trino. All `ds_*` functions are available immediately &mdash; no catalog configuration needed.
 
@@ -42,9 +47,9 @@ mvn clean package -DskipTests
 
 # Start Trino with the plugin mounted
 docker run -d --name trino \
-  -v $(pwd)/target/trino-datasketches-plugin.jar:/usr/lib/trino/plugin/datasketches/trino-datasketches-plugin.jar \
+  -v $(pwd)/target/trino-datasketches-plugin.jar:/usr/lib/trino/plugin/datasketches-functions/trino-datasketches-plugin.jar \
   -p 8080:8080 \
-  trinodb/trino:479
+  trinodb/trino:484
 ```
 
 Connect with the Trino CLI:
@@ -56,7 +61,7 @@ trino --server localhost:8080
 Verify the plugin is loaded:
 
 ```sql
-SHOW FUNCTIONS LIKE 'ds_%';
+SHOW FUNCTIONS LIKE 'ds\_%' ESCAPE '\';
 ```
 
 ## Your First Sketch
@@ -75,7 +80,7 @@ FROM data;
 ```
  approx_count
 --------------
-      10012.0
+    10099.1
 ```
 
 ## How Sketches Work in SQL
@@ -119,11 +124,14 @@ Sketches are serialized as `VARBINARY`. You can store them in any Trino connecto
 mvn test
 
 # Docker integration tests (requires Docker)
-mvn package -DskipTests
-mvn failsafe:integration-test failsafe:verify
+mvn verify
 ```
 
-## Known Limitations
+## Good to Know
 
-{: .warning }
-**GROUP BY with sketch aggregations** does not work in Trino 479 due to a bytecode generation issue in Trino's `StateCompiler`. Aggregations work correctly in single-group mode (no `GROUP BY`). To work around this, build sketches in separate queries and union them.
+- **Empty strings are ignored** by the HLL, Theta, CPC and Tuple sketches, so distinct counts can be one lower than `COUNT(DISTINCT x)`.
+- **Merging Theta sketches defaults to 4096 nominal entries.** If you built sketches with more, pass the same value to `ds_theta_union(sketch, nominalEntries)` or `ds_theta_merge(a, b, nominalEntries)`, or precision drops to the default.
+- `BIGINT` input to quantile sketches is converted to `DOUBLE`, so values beyond 2^53 lose precision.
+- **Build sketches you want to combine from the same type.** The same ID hashed as `BIGINT`, `DOUBLE` and `VARCHAR` gives three different items, so an overlap between them is 0 and a union counts them separately, without any error. Cast to a common type first.
+- **Other input types need a cast.** For example, `CAST(d AS VARCHAR)` for `DATE`, `UUID` or `CHAR`.
+- **`union` and `intersect` are aggregations over rows; `merge`, `intersection` and `exclude` take two sketches.** To merge two KLL, Quantiles, Frequency or Tuple DoubleSummary sketches, use the `union` aggregation.

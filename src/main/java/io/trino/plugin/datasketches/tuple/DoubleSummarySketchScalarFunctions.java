@@ -2,6 +2,7 @@ package io.trino.plugin.datasketches.tuple;
 
 import io.airlift.slice.Slice;
 import io.airlift.slice.Slices;
+import io.trino.spi.TrinoException;
 import io.trino.spi.function.Description;
 import io.trino.spi.function.ScalarFunction;
 import io.trino.spi.function.SqlNullable;
@@ -10,14 +11,14 @@ import io.trino.spi.type.StandardTypes;
 import org.apache.datasketches.tuple.TupleSketch;
 import org.apache.datasketches.tuple.TupleSketchIterator;
 import org.apache.datasketches.tuple.adouble.DoubleSummary;
-import org.apache.datasketches.tuple.adouble.DoubleSummaryDeserializer;
 
-import java.lang.foreign.MemorySegment;
+import java.util.Arrays;
+
+import static io.trino.plugin.datasketches.SketchErrors.checkInput;
+import static io.trino.spi.StandardErrorCode.INVALID_FUNCTION_ARGUMENT;
 
 public final class DoubleSummarySketchScalarFunctions
 {
-    private static final DoubleSummaryDeserializer DESERIALIZER = new DoubleSummaryDeserializer();
-
     private DoubleSummarySketchScalarFunctions() {}
 
     @ScalarFunction("ds_tuple_summary_estimate")
@@ -29,7 +30,7 @@ public final class DoubleSummarySketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        return heapify(sketch).getEstimate();
+        return checkInput(() -> DoubleSummarySketchStateSerializer.fromSlice(sketch).getEstimate());
     }
 
     @ScalarFunction("ds_tuple_summary_percentile")
@@ -43,23 +44,28 @@ public final class DoubleSummarySketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        TupleSketch<DoubleSummary> s = heapify(sketch);
-        int count = s.getRetainedEntries();
-        if (count == 0) {
-            return null;
-        }
+        return checkInput(() -> {
+            if (!(percentile >= 0 && percentile <= 100)) {
+                throw new TrinoException(INVALID_FUNCTION_ARGUMENT, "Percentile must be between 0 and 100: " + percentile);
+            }
+            TupleSketch<DoubleSummary> s = DoubleSummarySketchStateSerializer.fromSlice(sketch);
+            int count = s.getRetainedEntries();
+            if (count == 0) {
+                return null;
+            }
 
-        double[] values = new double[count];
-        TupleSketchIterator<DoubleSummary> it = s.iterator();
-        int i = 0;
-        while (it.next()) {
-            values[i++] = it.getSummary().getValue();
-        }
-        java.util.Arrays.sort(values);
+            double[] values = new double[count];
+            TupleSketchIterator<DoubleSummary> it = s.iterator();
+            int i = 0;
+            while (it.next()) {
+                values[i++] = it.getSummary().getValue();
+            }
+            Arrays.sort(values);
 
-        int idx = (int) Math.ceil(percentile / 100.0 * values.length) - 1;
-        idx = Math.max(0, Math.min(idx, values.length - 1));
-        return values[idx];
+            int idx = (int) Math.ceil(percentile / 100.0 * values.length) - 1;
+            idx = Math.max(0, Math.min(idx, values.length - 1));
+            return values[idx];
+        });
     }
 
     @ScalarFunction("ds_tuple_summary_stringify")
@@ -71,11 +77,6 @@ public final class DoubleSummarySketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        return Slices.utf8Slice(heapify(sketch).toString());
-    }
-
-    private static TupleSketch<DoubleSummary> heapify(Slice sketch)
-    {
-        return TupleSketch.heapifySketch(MemorySegment.ofArray(sketch.getBytes()), DESERIALIZER);
+        return checkInput(() -> Slices.utf8Slice(DoubleSummarySketchStateSerializer.fromSlice(sketch).toString()));
     }
 }

@@ -1,8 +1,7 @@
 package io.trino.plugin.datasketches.tuple;
 
 import io.airlift.slice.Slice;
-import io.airlift.slice.Slices;
-import io.trino.spi.block.Block;
+import io.trino.plugin.datasketches.state.UnionAccumulator;
 import io.trino.spi.block.BlockBuilder;
 import io.trino.spi.function.AggregationFunction;
 import io.trino.spi.function.AggregationState;
@@ -12,25 +11,26 @@ import io.trino.spi.function.InputFunction;
 import io.trino.spi.function.OutputFunction;
 import io.trino.spi.function.SqlType;
 import io.trino.spi.type.StandardTypes;
-import io.trino.spi.type.VarbinaryType;
-import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesCompactSketch;
+import org.apache.datasketches.common.ResizeFactor;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesSetOperationBuilder;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesSketch;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesUnion;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesUpdatableSketch;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesUpdatableSketchBuilder;
 
+import static io.trino.plugin.datasketches.SketchErrors.runChecked;
 import static io.trino.spi.type.DoubleType.DOUBLE;
 
 /**
  * Creates an ArrayOfDoubles tuple sketch from input data.
- * Each row provides a key (varchar or bigint) and one or more double values.
+ * Each row provides a key (varchar or bigint) and one double value.
  */
 @AggregationFunction("ds_tuple_doubles_sketch")
 @Description("Creates an ArrayOfDoubles tuple sketch from input data with associated double values")
 public final class DataToArrayOfDoublesSketchAggregation
 {
     private static final int DEFAULT_NOMINAL_ENTRIES = 4096;
+    static final ArrayOfDoublesSketchStateSerializer SERIALIZER = new ArrayOfDoublesSketchStateSerializer();
 
     private DataToArrayOfDoublesSketchAggregation() {}
 
@@ -40,8 +40,9 @@ public final class DataToArrayOfDoublesSketchAggregation
             @SqlType(StandardTypes.VARCHAR) Slice key,
             @SqlType(StandardTypes.DOUBLE) double value)
     {
-        ArrayOfDoublesUpdatableSketch sketch = getOrCreateSketch(state, DEFAULT_NOMINAL_ENTRIES, 1);
-        sketch.update(key.toStringUtf8(), new double[] {value});
+        UnionAccumulator<ArrayOfDoublesSketch, ArrayOfDoublesUnion> accumulator = getOrCreate(state);
+        ((ArrayOfDoublesUpdatableSketch) accumulator.sketch()).update(key.getBytes(), new double[] {value});
+        state.setSketch(accumulator);
     }
 
     @InputFunction
@@ -50,24 +51,26 @@ public final class DataToArrayOfDoublesSketchAggregation
             @SqlType(StandardTypes.BIGINT) long key,
             @SqlType(StandardTypes.DOUBLE) double value)
     {
-        ArrayOfDoublesUpdatableSketch sketch = getOrCreateSketch(state, DEFAULT_NOMINAL_ENTRIES, 1);
-        sketch.update(key, new double[] {value});
+        UnionAccumulator<ArrayOfDoublesSketch, ArrayOfDoublesUnion> accumulator = getOrCreate(state);
+        ((ArrayOfDoublesUpdatableSketch) accumulator.sketch()).update(key, new double[] {value});
+        state.setSketch(accumulator);
     }
 
-    private static ArrayOfDoublesUpdatableSketch getOrCreateSketch(
-            ArrayOfDoublesSketchState state, int nominalEntries, int numValues)
+    // Input is only ever applied to sketches created here, never after a merge
+    private static UnionAccumulator<ArrayOfDoublesSketch, ArrayOfDoublesUnion> getOrCreate(ArrayOfDoublesSketchState state)
     {
-        ArrayOfDoublesSketch current = state.getSketch();
-        if (current instanceof ArrayOfDoublesUpdatableSketch updatable) {
-            return updatable;
-        }
-        // Either null or a compact sketch from deserialization
-        ArrayOfDoublesUpdatableSketch sketch = new ArrayOfDoublesUpdatableSketchBuilder()
-                .setNominalEntries(nominalEntries)
-                .setNumberOfValues(numValues)
-                .build();
-        state.setSketch(sketch);
-        return sketch;
+        UnionAccumulator<ArrayOfDoublesSketch, ArrayOfDoublesUnion> current = state.getSketch();
+        return current != null ? current : accumulator(new ArrayOfDoublesUpdatableSketchBuilder()
+                .setNominalEntries(DEFAULT_NOMINAL_ENTRIES)
+                .setNumberOfValues(1)
+                // Doubling instead of the default 8x growth uses up to 4x less memory for small and medium groups
+                .setResizeFactor(ResizeFactor.X2)
+                .build());
+    }
+
+    static UnionAccumulator<ArrayOfDoublesSketch, ArrayOfDoublesUnion> accumulator(ArrayOfDoublesSketch sketch)
+    {
+        return new UnionAccumulator<>(sketch, DEFAULT_NOMINAL_ENTRIES);
     }
 
     @CombineFunction
@@ -75,32 +78,44 @@ public final class DataToArrayOfDoublesSketchAggregation
             @AggregationState ArrayOfDoublesSketchState state,
             @AggregationState ArrayOfDoublesSketchState otherState)
     {
-        ArrayOfDoublesSketch other = otherState.getSketch();
+        merge(state, otherState.getSketch());
+    }
+
+    static void merge(ArrayOfDoublesSketchState state, UnionAccumulator<ArrayOfDoublesSketch, ArrayOfDoublesUnion> other)
+    {
+        runChecked(() -> mergeUnchecked(state, other));
+    }
+
+    private static void mergeUnchecked(ArrayOfDoublesSketchState state, UnionAccumulator<ArrayOfDoublesSketch, ArrayOfDoublesUnion> other)
+    {
         if (other == null) {
             return;
         }
-        ArrayOfDoublesSketch current = state.getSketch();
+        UnionAccumulator<ArrayOfDoublesSketch, ArrayOfDoublesUnion> current = state.getSketch();
         if (current == null) {
             state.setSketch(other);
             return;
         }
-        ArrayOfDoublesUnion union = new ArrayOfDoublesSetOperationBuilder()
-                .setNumberOfValues(current.getNumValues())
-                .buildUnion();
-        union.union(current);
-        union.union(other);
-        state.setSketch(union.getResult());
+        if (current.union() == null) {
+            ArrayOfDoublesSketch first = current.sketch();
+            ArrayOfDoublesUnion union = new ArrayOfDoublesSetOperationBuilder()
+                    .setNominalEntries(current.size())
+                    .setNumberOfValues(current.sketch().getNumValues())
+                    .buildUnion();
+            union.union(first);
+            current.startUnion(union, current.size());
+            current.setEntryBytes(Long.BYTES + Double.BYTES * first.getNumValues());
+            current.addMergedEntries(first.getRetainedEntries());
+        }
+        ArrayOfDoublesSketch incoming = ArrayOfDoublesSketchStateSerializer.result(other);
+        current.union().union(incoming);
+        current.addMergedEntries(incoming.getRetainedEntries());
+        state.setSketch(current);
     }
 
     @OutputFunction(StandardTypes.VARBINARY)
     public static void output(@AggregationState ArrayOfDoublesSketchState state, BlockBuilder out)
     {
-        ArrayOfDoublesSketch sketch = state.getSketch();
-        if (sketch == null) {
-            out.appendNull();
-        }
-        else {
-            VarbinaryType.VARBINARY.writeSlice(out, Slices.wrappedBuffer(sketch.compact().toByteArray()));
-        }
+        SERIALIZER.serialize(state, out);
     }
 }

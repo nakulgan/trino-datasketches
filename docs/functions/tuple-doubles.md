@@ -8,7 +8,7 @@ nav_order: 7
 # Tuple ArrayOfDoubles Sketch Functions
 {: .no_toc }
 
-ArrayOfDoubles sketches combine cardinality estimation with associated numeric values. Each key has one or more double values that are summed on duplicate keys. This enables computing means, variances, and t-tests over sketch data.
+ArrayOfDoubles sketches combine cardinality estimation with associated numeric values. Each key has a double value that is summed on duplicate keys. This enables computing means, variances, and t-tests over sketch data.
 {: .fs-5 }
 
 ## Table of contents
@@ -23,7 +23,7 @@ ArrayOfDoubles sketches combine cardinality estimation with associated numeric v
 
 ### ds_tuple_doubles_sketch
 
-Builds a tuple sketch from key-value pairs. Duplicate keys have their values summed.
+Builds a tuple sketch from key-value pairs. Duplicate keys have their values summed. The size is fixed at 4096 nominal entries (about 1.6% error).
 
 ```
 ds_tuple_doubles_sketch(key, value) -> varbinary
@@ -59,8 +59,11 @@ ds_tuple_doubles_estimate(sketch) -> double
 Returns estimate with error bounds.
 
 ```
-ds_tuple_doubles_estimate_bounds(sketch, numStdDevs) -> array(double)
+ds_tuple_doubles_estimate_bounds(sketch, numStdDevs)
+    -> row(estimate double, lower_bound double, upper_bound double)
 ```
+
+`numStdDevs` is the number of standard deviations (1, 2, or 3).
 
 ### ds_tuple_doubles_retained
 
@@ -72,7 +75,7 @@ ds_tuple_doubles_retained(sketch) -> integer
 
 ### ds_tuple_doubles_means
 
-Computes the mean of each value column across all retained entries.
+Computes the mean of each value column across all retained entries. Returns `NULL` for an empty sketch.
 
 ```
 ds_tuple_doubles_means(sketch) -> array(double)
@@ -89,7 +92,7 @@ FROM orders;
 
 ### ds_tuple_doubles_variances
 
-Computes the variance of each value column.
+Computes the sample variance (n - 1) of each value column. Returns `NULL` for an empty sketch.
 
 ```
 ds_tuple_doubles_variances(sketch) -> array(double)
@@ -97,7 +100,7 @@ ds_tuple_doubles_variances(sketch) -> array(double)
 
 ### ds_tuple_doubles_ttest
 
-Performs a t-test comparing two tuple sketches, returning p-values for each value column.
+Performs a t-test comparing two tuple sketches, returning p-values for each value column. Returns `NULL` if either sketch has fewer than 2 entries, and a `NULL` element where neither sketch has any variance.
 
 ```
 ds_tuple_doubles_ttest(sketch1, sketch2) -> array(double)
@@ -133,7 +136,7 @@ ds_tuple_doubles_to_quantiles_sketch(sketch, columnIndex) -> varbinary
 | Parameter | Type | Description |
 |:---|:---|:---|
 | `sketch` | `VARBINARY` | Tuple sketch |
-| `columnIndex` | `INTEGER` | 0-based column index |
+| `columnIndex` | `INTEGER` | 0-based column index. Always 0 for sketches built by `ds_tuple_doubles_sketch` |
 
 **Example:**
 

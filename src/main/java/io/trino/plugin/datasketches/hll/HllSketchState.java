@@ -1,14 +1,13 @@
 package io.trino.plugin.datasketches.hll;
 
-import io.trino.spi.function.AccumulatorState;
+import io.trino.plugin.datasketches.state.SketchState;
+import io.trino.plugin.datasketches.state.UnionAccumulator;
 import io.trino.spi.function.AccumulatorStateMetadata;
 import org.apache.datasketches.hll.HllSketch;
+import org.apache.datasketches.hll.HllUnion;
 
-@AccumulatorStateMetadata(stateSerializerClass = HllSketchStateSerializer.class)
+@AccumulatorStateMetadata(
+        stateSerializerClass = HllSketchStateSerializer.class,
+        stateFactoryClass = HllSketchStateFactory.class)
 public interface HllSketchState
-        extends AccumulatorState
-{
-    HllSketch getSketch();
-
-    void setSketch(HllSketch sketch);
-}
+        extends SketchState<UnionAccumulator<HllSketch, HllUnion>> {}

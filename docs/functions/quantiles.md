@@ -31,7 +31,7 @@ ds_quantiles_sketch(value, k) -> varbinary
 | Parameter | Type | Description |
 |:---|:---|:---|
 | `value` | `DOUBLE`, `REAL`, or `BIGINT` | Numeric values |
-| `k` | `INTEGER` | Accuracy parameter (default 128) |
+| `k` | `INTEGER` | Accuracy parameter (default 128). Must be a power of 2 |
 
 ### ds_quantiles_union
 
@@ -82,7 +82,7 @@ ds_quantiles_n(sketch) -> bigint
 ### ds_quantiles_k
 
 ```
-ds_quantiles_k(sketch) -> bigint
+ds_quantiles_k(sketch) -> integer
 ```
 
 ### ds_quantiles_stringify

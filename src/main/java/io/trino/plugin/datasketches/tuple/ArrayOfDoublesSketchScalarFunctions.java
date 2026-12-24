@@ -2,21 +2,29 @@ package io.trino.plugin.datasketches.tuple;
 
 import io.airlift.slice.Slice;
 import io.airlift.slice.Slices;
+import io.trino.plugin.datasketches.EstimateBounds;
+import io.trino.spi.TrinoException;
 import io.trino.spi.block.Block;
 import io.trino.spi.block.BlockBuilder;
+import io.trino.spi.block.SqlRow;
 import io.trino.spi.function.Description;
 import io.trino.spi.function.ScalarFunction;
 import io.trino.spi.function.SqlNullable;
 import io.trino.spi.function.SqlType;
 import io.trino.spi.type.StandardTypes;
+import org.apache.commons.math3.stat.StatUtils;
 import org.apache.commons.math3.stat.inference.TTest;
 import org.apache.datasketches.kll.KllDoublesSketch;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesSetOperationBuilder;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesSketch;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesUnion;
 
-import java.lang.foreign.MemorySegment;
+import java.util.Arrays;
+import java.util.function.ToDoubleFunction;
 
+import static io.trino.plugin.datasketches.EstimateBounds.estimateBounds;
+import static io.trino.plugin.datasketches.SketchErrors.checkInput;
+import static io.trino.spi.StandardErrorCode.INVALID_FUNCTION_ARGUMENT;
 import static io.trino.spi.type.DoubleType.DOUBLE;
 
 public final class ArrayOfDoublesSketchScalarFunctions
@@ -32,30 +40,27 @@ public final class ArrayOfDoublesSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        return ArrayOfDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes())).getEstimate();
+        return checkInput(() -> ArrayOfDoublesSketchStateSerializer.fromSlice(sketch).getEstimate());
     }
 
     @ScalarFunction("ds_tuple_doubles_estimate_bounds")
     @Description("Gets the estimate with error bounds from an ArrayOfDoubles tuple sketch")
-    @SqlType("array(double)")
+    @SqlType(EstimateBounds.TYPE)
     @SqlNullable
-    public static Block tupleEstimateBounds(
+    public static SqlRow tupleEstimateBounds(
             @SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketch,
             @SqlType(StandardTypes.INTEGER) long numStdDevs)
     {
         if (sketch == null) {
             return null;
         }
-        ArrayOfDoublesSketch s = ArrayOfDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes()));
-        double estimate = s.getEstimate();
-        double upper = s.getUpperBound((int) numStdDevs);
-        double lower = s.getLowerBound((int) numStdDevs);
-
-        BlockBuilder builder = DOUBLE.createBlockBuilder(null, 3);
-        DOUBLE.writeDouble(builder, estimate);
-        DOUBLE.writeDouble(builder, lower);
-        DOUBLE.writeDouble(builder, upper);
-        return builder.build();
+        return checkInput(() -> {
+            ArrayOfDoublesSketch s = ArrayOfDoublesSketchStateSerializer.fromSlice(sketch);
+            double estimate = s.getEstimate();
+            double upper = s.getUpperBound((int) numStdDevs);
+            double lower = s.getLowerBound((int) numStdDevs);
+            return estimateBounds(estimate, lower, upper);
+        });
     }
 
     @ScalarFunction("ds_tuple_doubles_retained")
@@ -67,7 +72,7 @@ public final class ArrayOfDoublesSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        return (long) ArrayOfDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes())).getRetainedEntries();
+        return checkInput(() -> (long) ArrayOfDoublesSketchStateSerializer.fromSlice(sketch).getRetainedEntries());
     }
 
     @ScalarFunction("ds_tuple_doubles_means")
@@ -79,35 +84,14 @@ public final class ArrayOfDoublesSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        ArrayOfDoublesSketch s = ArrayOfDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes()));
-        int numValues = s.getNumValues();
-        int count = s.getRetainedEntries();
-
-        if (count == 0) {
-            BlockBuilder builder = DOUBLE.createBlockBuilder(null, numValues);
-            for (int i = 0; i < numValues; i++) {
-                DOUBLE.writeDouble(builder, 0.0);
-            }
-            return builder.build();
-        }
-
-        double[] sums = new double[numValues];
-        double[][] values = s.getValues();
-        for (double[] row : values) {
-            for (int j = 0; j < numValues; j++) {
-                sums[j] += row[j];
-            }
-        }
-
-        BlockBuilder builder = DOUBLE.createBlockBuilder(null, numValues);
-        for (int i = 0; i < numValues; i++) {
-            DOUBLE.writeDouble(builder, sums[i] / count);
-        }
-        return builder.build();
+        return checkInput(() -> {
+            ArrayOfDoublesSketch s = ArrayOfDoublesSketchStateSerializer.fromSlice(sketch);
+            return columnStatistic(s, StatUtils::mean);
+        });
     }
 
     @ScalarFunction("ds_tuple_doubles_variances")
-    @Description("Computes the variances of the double values across all entries in the sketch")
+    @Description("Computes the sample variances of the double values across all entries in the sketch")
     @SqlType("array(double)")
     @SqlNullable
     public static Block tupleVariances(@SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketch)
@@ -115,35 +99,28 @@ public final class ArrayOfDoublesSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        ArrayOfDoublesSketch s = ArrayOfDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes()));
-        int numValues = s.getNumValues();
-        int count = s.getRetainedEntries();
+        return checkInput(() -> {
+            ArrayOfDoublesSketch s = ArrayOfDoublesSketchStateSerializer.fromSlice(sketch);
+            return columnStatistic(s, StatUtils::variance);
+        });
+    }
 
-        if (count < 2) {
-            BlockBuilder builder = DOUBLE.createBlockBuilder(null, numValues);
-            for (int i = 0; i < numValues; i++) {
-                DOUBLE.writeDouble(builder, 0.0);
-            }
-            return builder.build();
+    private static Block columnStatistic(ArrayOfDoublesSketch sketch, ToDoubleFunction<double[]> statistic)
+    {
+        if (sketch.getRetainedEntries() == 0) {
+            return null;
         }
-
-        double[] sums = new double[numValues];
-        double[] sumSq = new double[numValues];
-        double[][] values = s.getValues();
-        for (double[] row : values) {
-            for (int j = 0; j < numValues; j++) {
-                sums[j] += row[j];
-                sumSq[j] += row[j] * row[j];
-            }
-        }
-
-        BlockBuilder builder = DOUBLE.createBlockBuilder(null, numValues);
-        for (int i = 0; i < numValues; i++) {
-            double mean = sums[i] / count;
-            double variance = (sumSq[i] / count) - (mean * mean);
-            DOUBLE.writeDouble(builder, variance);
+        double[][] values = sketch.getValues();
+        BlockBuilder builder = DOUBLE.createBlockBuilder(null, sketch.getNumValues());
+        for (int i = 0; i < sketch.getNumValues(); i++) {
+            DOUBLE.writeDouble(builder, statistic.applyAsDouble(column(values, i)));
         }
         return builder.build();
+    }
+
+    private static double[] column(double[][] values, int column)
+    {
+        return Arrays.stream(values).mapToDouble(row -> row[column]).toArray();
     }
 
     @ScalarFunction("ds_tuple_doubles_ttest")
@@ -157,32 +134,35 @@ public final class ArrayOfDoublesSketchScalarFunctions
         if (sketch1 == null || sketch2 == null) {
             return null;
         }
-        ArrayOfDoublesSketch s1 = ArrayOfDoublesSketch.heapify(MemorySegment.ofArray(sketch1.getBytes()));
-        ArrayOfDoublesSketch s2 = ArrayOfDoublesSketch.heapify(MemorySegment.ofArray(sketch2.getBytes()));
+        return checkInput(() -> {
+            ArrayOfDoublesSketch s1 = ArrayOfDoublesSketchStateSerializer.fromSlice(sketch1);
+            ArrayOfDoublesSketch s2 = ArrayOfDoublesSketchStateSerializer.fromSlice(sketch2);
 
-        if (s1.getRetainedEntries() < 2 || s2.getRetainedEntries() < 2) {
-            return null;
-        }
-
-        int numValues = s1.getNumValues();
-        double[][] values1 = s1.getValues();
-        double[][] values2 = s2.getValues();
-
-        TTest tTest = new TTest();
-        BlockBuilder builder = DOUBLE.createBlockBuilder(null, numValues);
-        for (int col = 0; col < numValues; col++) {
-            double[] col1 = new double[values1.length];
-            double[] col2 = new double[values2.length];
-            for (int r = 0; r < values1.length; r++) {
-                col1[r] = values1[r][col];
+            if (s1.getNumValues() != s2.getNumValues()) {
+                throw new TrinoException(INVALID_FUNCTION_ARGUMENT, "Sketches must have the same number of values per key");
             }
-            for (int r = 0; r < values2.length; r++) {
-                col2[r] = values2[r][col];
+            if (s1.getRetainedEntries() < 2 || s2.getRetainedEntries() < 2) {
+                return null;
             }
-            double pValue = tTest.tTest(col1, col2);
-            DOUBLE.writeDouble(builder, pValue);
-        }
-        return builder.build();
+
+            int numValues = s1.getNumValues();
+            double[][] values1 = s1.getValues();
+            double[][] values2 = s2.getValues();
+
+            TTest tTest = new TTest();
+            BlockBuilder builder = DOUBLE.createBlockBuilder(null, numValues);
+            for (int col = 0; col < numValues; col++) {
+                double pValue = tTest.tTest(column(values1, col), column(values2, col));
+                // Undefined when neither sketch has any variance
+                if (Double.isNaN(pValue)) {
+                    builder.appendNull();
+                }
+                else {
+                    DOUBLE.writeDouble(builder, pValue);
+                }
+            }
+            return builder.build();
+        });
     }
 
     @ScalarFunction("ds_tuple_doubles_stringify")
@@ -194,7 +174,7 @@ public final class ArrayOfDoublesSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        return Slices.utf8Slice(ArrayOfDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes())).toString());
+        return checkInput(() -> Slices.utf8Slice(ArrayOfDoublesSketchStateSerializer.fromSlice(sketch).toString()));
     }
 
     @ScalarFunction("ds_tuple_doubles_merge")
@@ -214,14 +194,16 @@ public final class ArrayOfDoublesSketchScalarFunctions
         if (sketch2 == null) {
             return sketch1;
         }
-        ArrayOfDoublesSketch s1 = ArrayOfDoublesSketch.heapify(MemorySegment.ofArray(sketch1.getBytes()));
-        ArrayOfDoublesSketch s2 = ArrayOfDoublesSketch.heapify(MemorySegment.ofArray(sketch2.getBytes()));
-        ArrayOfDoublesUnion union = new ArrayOfDoublesSetOperationBuilder()
-                .setNumberOfValues(s1.getNumValues())
-                .buildUnion();
-        union.union(s1);
-        union.union(s2);
-        return Slices.wrappedBuffer(union.getResult().toByteArray());
+        return checkInput(() -> {
+            ArrayOfDoublesSketch s1 = ArrayOfDoublesSketchStateSerializer.fromSlice(sketch1);
+            ArrayOfDoublesSketch s2 = ArrayOfDoublesSketchStateSerializer.fromSlice(sketch2);
+            ArrayOfDoublesUnion union = new ArrayOfDoublesSetOperationBuilder()
+                    .setNumberOfValues(s1.getNumValues())
+                    .buildUnion();
+            union.union(s1);
+            union.union(s2);
+            return Slices.wrappedBuffer(union.getResult().toByteArray());
+        });
     }
 
     @ScalarFunction("ds_tuple_doubles_to_quantiles_sketch")
@@ -235,17 +217,19 @@ public final class ArrayOfDoublesSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        ArrayOfDoublesSketch s = ArrayOfDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes()));
-        int col = (int) columnIndex;
-        if (col < 0 || col >= s.getNumValues()) {
-            return null;
-        }
+        return checkInput(() -> {
+            ArrayOfDoublesSketch s = ArrayOfDoublesSketchStateSerializer.fromSlice(sketch);
+            int col = (int) columnIndex;
+            if (col < 0 || col >= s.getNumValues()) {
+                throw new TrinoException(INVALID_FUNCTION_ARGUMENT, "Column index must be between 0 and " + (s.getNumValues() - 1) + ": " + col);
+            }
 
-        KllDoublesSketch kll = KllDoublesSketch.newHeapInstance(200);
-        double[][] values = s.getValues();
-        for (double[] row : values) {
-            kll.update(row[col]);
-        }
-        return Slices.wrappedBuffer(kll.toByteArray());
+            KllDoublesSketch kll = KllDoublesSketch.newHeapInstance(200);
+            double[][] values = s.getValues();
+            for (double[] row : values) {
+                kll.update(row[col]);
+            }
+            return Slices.wrappedBuffer(kll.toByteArray());
+        });
     }
 }

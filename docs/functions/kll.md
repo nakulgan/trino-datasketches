@@ -92,7 +92,7 @@ FROM requests;
 
 ### ds_kll_rank
 
-Returns the normalized rank of a given value (inverse of quantile).
+Returns the fraction of values less than or equal to the given value (inverse of quantile).
 
 ```
 ds_kll_rank(sketch, value) -> double
@@ -101,10 +101,10 @@ ds_kll_rank(sketch, value) -> double
 **Example:**
 
 ```sql
--- What fraction of requests are under 100ms?
+-- What fraction of requests take at most 100ms?
 SELECT ds_kll_rank(ds_kll_sketch(response_ms), 100.0)
 FROM requests;
--- Returns: 0.73 (73% of requests are under 100ms)
+-- Returns: 0.73 (73% of requests take at most 100ms)
 ```
 
 ### ds_kll_cdf
@@ -123,7 +123,7 @@ Returns an array of length `splitPoints.length + 1` with cumulative probabilitie
 SELECT ds_kll_cdf(ds_kll_sketch(response_ms), ARRAY[50.0, 100.0, 200.0])
 FROM requests;
 -- Returns: [0.45, 0.73, 0.91, 1.0]
--- 45% < 50ms, 73% < 100ms, 91% < 200ms
+-- 45% <= 50ms, 73% <= 100ms, 91% <= 200ms
 ```
 
 ### ds_kll_pmf
@@ -142,7 +142,7 @@ Returns an array of length `splitPoints.length + 1` with bin probabilities that 
 SELECT ds_kll_pmf(ds_kll_sketch(response_ms), ARRAY[50.0, 100.0, 200.0])
 FROM requests;
 -- Returns: [0.45, 0.28, 0.18, 0.09]
--- 45% in [min,50), 28% in [50,100), 18% in [100,200), 9% in [200,max]
+-- 45% in [min,50], 28% in (50,100], 18% in (100,200], 9% in (200,max]
 ```
 
 ### ds_kll_n
@@ -158,7 +158,7 @@ ds_kll_n(sketch) -> bigint
 Returns the `k` parameter of the sketch.
 
 ```
-ds_kll_k(sketch) -> bigint
+ds_kll_k(sketch) -> integer
 ```
 
 ### ds_kll_stringify
@@ -173,11 +173,15 @@ ds_kll_stringify(sketch) -> varchar
 
 ## Accuracy
 
-| k | Normalized Rank Error (99% confidence) |
-|:---|:---|
-| 100 | ~3.3% |
-| 200 (default) | ~1.65% |
-| 400 | ~0.83% |
-| 800 | ~0.41% |
+At 99% confidence, for a sketch of one million values:
 
-The rank error means: if you ask for the 95th percentile, the true percentile of the returned value is between 93.35% and 96.65% (with k=200 at 99% confidence).
+| k | Rank Error (quantile, rank, cdf) | Rank Error (pmf) | Sketch Size |
+|:---|:---|:---|:---|
+| 100 | ~2.6% | ~3.2% | ~3 KB |
+| 200 (default) | ~1.3% | ~1.7% | ~5 KB |
+| 400 | ~0.7% | ~0.9% | ~10 KB |
+| 800 | ~0.4% | ~0.5% | ~19 KB |
+
+The rank error means: if you ask for the 95th percentile, the true percentile of the returned value is between 93.7% and 96.3% (with k=200 at 99% confidence).
+
+Quantile, rank, cdf and pmf functions return `NULL` for an empty sketch. `NaN` input values are ignored.

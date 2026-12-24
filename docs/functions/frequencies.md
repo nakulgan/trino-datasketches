@@ -33,11 +33,11 @@ ds_freq_sketch(value, maxMapSize) -> varbinary
 | Parameter | Type | Description |
 |:---|:---|:---|
 | `value` | `VARCHAR` | String values to track |
-| `maxMapSize` | `INTEGER` | Maximum internal map size (default 64). Higher = tracks more items |
+| `maxMapSize` | `INTEGER` | Maximum internal map size (default 64). Must be a power of 2. Tracks up to 75% of this many items |
 
 ### ds_freq_union
 
-Computes the union of multiple frequency sketches.
+Computes the union of multiple frequency sketches. The result has the map size of the largest input.
 
 ```
 ds_freq_union(sketch) -> varbinary
@@ -83,10 +83,11 @@ The true frequency is always between `ds_freq_lower_bound` and `ds_freq_upper_bo
 
 ### ds_freq_frequent_items
 
-Returns the frequent items as a JSON array.
+Returns the frequent items, most frequent first.
 
 ```
-ds_freq_frequent_items(sketch, errorType) -> varchar
+ds_freq_frequent_items(sketch, errorType)
+    -> array(row(item varchar, estimate bigint, lower_bound bigint, upper_bound bigint))
 ```
 
 | Parameter | Type | Description |
@@ -100,10 +101,18 @@ ds_freq_frequent_items(sketch, errorType) -> varchar
 **Example:**
 
 ```sql
-SELECT ds_freq_frequent_items(ds_freq_sketch(search_term), 'NO_FALSE_POSITIVES')
-FROM searches;
--- Returns: [{"item":"trino","estimate":15234,"lower":15200,"upper":15268}, ...]
+SELECT item, estimate, lower_bound, upper_bound
+FROM (SELECT ds_freq_sketch(search_term) AS sketch FROM searches)
+CROSS JOIN UNNEST(ds_freq_frequent_items(sketch, 'NO_FALSE_POSITIVES'));
 ```
+
+```
+ item  | estimate | lower_bound | upper_bound
+-------+----------+-------------+-------------
+ trino |    15234 |       15200 |       15234
+```
+
+For JSON, use `json_format(CAST(ds_freq_frequent_items(...) AS JSON))`.
 
 ### ds_freq_stringify
 

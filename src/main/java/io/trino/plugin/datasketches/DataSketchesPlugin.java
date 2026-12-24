@@ -1,6 +1,5 @@
 package io.trino.plugin.datasketches;
 
-import com.google.common.collect.ImmutableSet;
 import io.trino.plugin.datasketches.cpc.CpcSketchScalarFunctions;
 import io.trino.plugin.datasketches.cpc.DataToCpcSketchAggregation;
 import io.trino.plugin.datasketches.cpc.UnionCpcSketchAggregation;
@@ -36,40 +35,39 @@ public class DataSketchesPlugin
     @Override
     public Set<Class<?>> getFunctions()
     {
-        return ImmutableSet.<Class<?>>builder()
+        return Set.of(
                 // HLL sketch functions
-                .add(DataToHllSketchAggregation.class)
-                .add(UnionHllSketchAggregation.class)
-                .add(HllSketchScalarFunctions.class)
+                DataToHllSketchAggregation.class,
+                UnionHllSketchAggregation.class,
+                HllSketchScalarFunctions.class,
                 // Theta sketch functions
-                .add(DataToThetaSketchAggregation.class)
-                .add(UnionThetaSketchAggregation.class)
-                .add(IntersectThetaSketchAggregation.class)
-                .add(ThetaSketchScalarFunctions.class)
+                DataToThetaSketchAggregation.class,
+                UnionThetaSketchAggregation.class,
+                IntersectThetaSketchAggregation.class,
+                ThetaSketchScalarFunctions.class,
                 // KLL sketch functions
-                .add(DataToKllDoublesSketchAggregation.class)
-                .add(UnionKllDoublesSketchAggregation.class)
-                .add(KllDoublesSketchScalarFunctions.class)
+                DataToKllDoublesSketchAggregation.class,
+                UnionKllDoublesSketchAggregation.class,
+                KllDoublesSketchScalarFunctions.class,
                 // CPC sketch functions
-                .add(DataToCpcSketchAggregation.class)
-                .add(UnionCpcSketchAggregation.class)
-                .add(CpcSketchScalarFunctions.class)
+                DataToCpcSketchAggregation.class,
+                UnionCpcSketchAggregation.class,
+                CpcSketchScalarFunctions.class,
                 // Classic quantiles (DoublesSketch) functions
-                .add(DataToDoublesSketchAggregation.class)
-                .add(UnionDoublesSketchAggregation.class)
-                .add(DoublesSketchScalarFunctions.class)
+                DataToDoublesSketchAggregation.class,
+                UnionDoublesSketchAggregation.class,
+                DoublesSketchScalarFunctions.class,
                 // Frequent items sketch functions
-                .add(DataToFrequencyStringsSketchAggregation.class)
-                .add(UnionFrequencyStringsSketchAggregation.class)
-                .add(FrequencySketchScalarFunctions.class)
+                DataToFrequencyStringsSketchAggregation.class,
+                UnionFrequencyStringsSketchAggregation.class,
+                FrequencySketchScalarFunctions.class,
                 // Tuple (ArrayOfDoubles) sketch functions
-                .add(DataToArrayOfDoublesSketchAggregation.class)
-                .add(UnionArrayOfDoublesSketchAggregation.class)
-                .add(ArrayOfDoublesSketchScalarFunctions.class)
+                DataToArrayOfDoublesSketchAggregation.class,
+                UnionArrayOfDoublesSketchAggregation.class,
+                ArrayOfDoublesSketchScalarFunctions.class,
                 // Tuple (DoubleSummary) sketch functions
-                .add(DataToDoubleSummarySketchAggregation.class)
-                .add(UnionDoubleSummarySketchAggregation.class)
-                .add(DoubleSummarySketchScalarFunctions.class)
-                .build();
+                DataToDoubleSummarySketchAggregation.class,
+                UnionDoubleSummarySketchAggregation.class,
+                DoubleSummarySketchScalarFunctions.class);
     }
 }

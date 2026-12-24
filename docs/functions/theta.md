@@ -41,7 +41,10 @@ Computes the union of multiple Theta sketches.
 
 ```
 ds_theta_union(sketch) -> varbinary
+ds_theta_union(sketch, nominalEntries) -> varbinary
 ```
+
+The default is 4096. Pass the value the sketches were built with if it is larger, otherwise the result loses precision.
 
 ### ds_theta_intersect
 
@@ -79,10 +82,11 @@ ds_theta_estimate(sketch) -> double
 Returns estimate with error bounds.
 
 ```
-ds_theta_estimate_bounds(sketch, numStdDevs) -> array(double)
+ds_theta_estimate_bounds(sketch, numStdDevs)
+    -> row(estimate double, lower_bound double, upper_bound double)
 ```
 
-Returns `[estimate, lower_bound, upper_bound]`.
+`numStdDevs` is the number of standard deviations (1, 2, or 3).
 
 ### ds_theta_merge
 
@@ -90,6 +94,7 @@ Pairwise union of two Theta sketches.
 
 ```
 ds_theta_merge(sketch1, sketch2) -> varbinary
+ds_theta_merge(sketch1, sketch2, nominalEntries) -> varbinary
 ```
 
 ### ds_theta_intersection
@@ -108,6 +113,8 @@ Set difference: returns items in `sketchA` that are NOT in `sketchB`.
 ds_theta_exclude(sketchA, sketchB) -> varbinary
 ```
 
+Returns `sketchA` if `sketchB` is `NULL`.
+
 **Example:**
 
 ```sql
@@ -123,10 +130,14 @@ SELECT ds_theta_estimate(ds_theta_exclude(
 Computes Jaccard similarity between two sketches.
 
 ```
-ds_theta_similarity(sketch1, sketch2) -> array(double)
+ds_theta_similarity(sketch1, sketch2)
+    -> row(estimate double, lower_bound double, upper_bound double)
 ```
 
-Returns `[lower_bound, estimate, upper_bound]` where the estimate is between 0.0 (disjoint) and 1.0 (identical).
+The estimate is between 0.0 (disjoint) and 1.0 (identical), with bounds at about 95% confidence.
+
+{: .warning }
+Build both sketches from the same type. The same ID as `BIGINT` in one and `VARCHAR` or `DOUBLE` in the other never matches, so the overlap is 0 without any error. This applies to every Theta set operation.
 
 **Example:**
 
@@ -136,7 +147,7 @@ SELECT ds_theta_similarity(
     (SELECT ds_theta_sketch(user_id) FROM visits WHERE page = 'A'),
     (SELECT ds_theta_sketch(user_id) FROM visits WHERE page = 'B')
 );
--- Returns: [0.28, 0.32, 0.36]  (32% overlap)
+-- Returns: {estimate=0.32, lower_bound=0.31, upper_bound=0.33}  (32% overlap)
 ```
 
 ### ds_theta_stringify
@@ -160,4 +171,4 @@ Theta sketches support the full set algebra. For sets A and B:
 | A &minus; B | `ds_theta_exclude(A, B)` | Items only in A |
 | J(A, B) | `ds_theta_similarity(A, B)` | Jaccard similarity |
 
-These satisfy the inclusion-exclusion identity: \|A &cup; B\| = \|A\| + \|B\| - \|A &cap; B\|
+Up to estimation error, these satisfy the inclusion-exclusion identity: \|A &cup; B\| = \|A\| + \|B\| - \|A &cap; B\|

@@ -1,7 +1,7 @@
 package io.trino.plugin.datasketches.theta;
 
 import io.airlift.slice.Slice;
-import io.airlift.slice.Slices;
+import io.trino.plugin.datasketches.state.UnionAccumulator;
 import io.trino.spi.block.BlockBuilder;
 import io.trino.spi.function.AggregationFunction;
 import io.trino.spi.function.AggregationState;
@@ -11,18 +11,20 @@ import io.trino.spi.function.InputFunction;
 import io.trino.spi.function.OutputFunction;
 import io.trino.spi.function.SqlType;
 import io.trino.spi.type.StandardTypes;
-import io.trino.spi.type.VarbinaryType;
-import org.apache.datasketches.theta.CompactThetaSketch;
+import org.apache.datasketches.common.ResizeFactor;
 import org.apache.datasketches.theta.ThetaSetOperation;
 import org.apache.datasketches.theta.ThetaSketch;
 import org.apache.datasketches.theta.ThetaUnion;
 import org.apache.datasketches.theta.UpdatableThetaSketch;
 
+import static io.trino.plugin.datasketches.SketchErrors.checkInput;
+import static io.trino.plugin.datasketches.SketchErrors.runChecked;
+
 @AggregationFunction("ds_theta_sketch")
 @Description("Creates a Theta sketch from input data")
 public final class DataToThetaSketchAggregation
 {
-    private static final int DEFAULT_NOMINAL_ENTRIES = 4096;
+    static final int DEFAULT_NOMINAL_ENTRIES = 4096;
 
     private DataToThetaSketchAggregation() {}
 
@@ -40,7 +42,9 @@ public final class DataToThetaSketchAggregation
             @SqlType(StandardTypes.VARCHAR) Slice value,
             @SqlType(StandardTypes.INTEGER) long nominalEntries)
     {
-        getOrCreateUpdateSketch(state, (int) nominalEntries).update(value.toStringUtf8());
+        UnionAccumulator<ThetaSketch, ThetaUnion> accumulator = getOrCreate(state, (int) nominalEntries);
+        ((UpdatableThetaSketch) accumulator.sketch()).update(value.getBytes());
+        state.setSketch(accumulator);
     }
 
     @InputFunction
@@ -57,7 +61,9 @@ public final class DataToThetaSketchAggregation
             @SqlType(StandardTypes.BIGINT) long value,
             @SqlType(StandardTypes.INTEGER) long nominalEntries)
     {
-        getOrCreateUpdateSketch(state, (int) nominalEntries).update(value);
+        UnionAccumulator<ThetaSketch, ThetaUnion> accumulator = getOrCreate(state, (int) nominalEntries);
+        ((UpdatableThetaSketch) accumulator.sketch()).update(value);
+        state.setSketch(accumulator);
     }
 
     @InputFunction
@@ -74,23 +80,22 @@ public final class DataToThetaSketchAggregation
             @SqlType(StandardTypes.DOUBLE) double value,
             @SqlType(StandardTypes.INTEGER) long nominalEntries)
     {
-        getOrCreateUpdateSketch(state, (int) nominalEntries).update(value);
+        UnionAccumulator<ThetaSketch, ThetaUnion> accumulator = getOrCreate(state, (int) nominalEntries);
+        ((UpdatableThetaSketch) accumulator.sketch()).update(value);
+        state.setSketch(accumulator);
     }
 
-    private static UpdatableThetaSketch getOrCreateUpdateSketch(ThetaSketchState state, int nominalEntries)
+    // Input is only ever applied to sketches created here, never to deserialized (compact) ones
+    private static UnionAccumulator<ThetaSketch, ThetaUnion> getOrCreate(ThetaSketchState state, int nominalEntries)
     {
-        ThetaSketch current = state.getSketch();
-        if (current instanceof UpdatableThetaSketch) {
-            return (UpdatableThetaSketch) current;
+        UnionAccumulator<ThetaSketch, ThetaUnion> current = state.getSketch();
+        if (current != null) {
+            return current;
         }
-        // Either null or a CompactThetaSketch from deserialization.
-        // In normal Trino execution, input() and combine() don't interleave,
-        // so this branch only applies on the first call.
-        UpdatableThetaSketch sketch = UpdatableThetaSketch.builder()
-                .setNominalEntries(nominalEntries)
-                .build();
-        state.setSketch(sketch);
-        return sketch;
+        return checkInput(() -> new UnionAccumulator<>(
+                // Doubling instead of the default 8x growth uses up to 4x less memory for small and medium groups
+                UpdatableThetaSketch.builder().setNominalEntries(nominalEntries).setResizeFactor(ResizeFactor.X2).build(),
+                nominalEntries));
     }
 
     @CombineFunction
@@ -98,37 +103,40 @@ public final class DataToThetaSketchAggregation
             @AggregationState ThetaSketchState state,
             @AggregationState ThetaSketchState otherState)
     {
-        ThetaSketch other = otherState.getSketch();
+        merge(state, otherState.getSketch());
+    }
+
+    static void merge(ThetaSketchState state, UnionAccumulator<ThetaSketch, ThetaUnion> other)
+    {
+        runChecked(() -> mergeUnchecked(state, other));
+    }
+
+    private static void mergeUnchecked(ThetaSketchState state, UnionAccumulator<ThetaSketch, ThetaUnion> other)
+    {
         if (other == null) {
             return;
         }
-        ThetaSketch current = state.getSketch();
+        UnionAccumulator<ThetaSketch, ThetaUnion> current = state.getSketch();
         if (current == null) {
             state.setSketch(other);
             return;
         }
-        ThetaUnion union = ThetaSetOperation.builder().buildUnion();
-        union.union(current);
-        union.union(other);
-        state.setSketch(union.getResult());
+        int nominalEntries = Math.max(current.size(), other.size());
+        if (current.union() == null || nominalEntries > current.size()) {
+            ThetaUnion union = ThetaSetOperation.builder()
+                    .setNominalEntries(nominalEntries)
+                    .setResizeFactor(ResizeFactor.X2)
+                    .buildUnion();
+            union.union(ThetaSketchStateSerializer.result(current));
+            current.startUnion(union, nominalEntries);
+        }
+        current.union().union(ThetaSketchStateSerializer.result(other));
+        state.setSketch(current);
     }
 
     @OutputFunction(StandardTypes.VARBINARY)
     public static void output(@AggregationState ThetaSketchState state, BlockBuilder out)
     {
-        ThetaSketch sketch = state.getSketch();
-        if (sketch == null) {
-            out.appendNull();
-        }
-        else {
-            CompactThetaSketch compact;
-            if (sketch instanceof UpdatableThetaSketch) {
-                compact = ((UpdatableThetaSketch) sketch).compact();
-            }
-            else {
-                compact = (CompactThetaSketch) sketch;
-            }
-            VarbinaryType.VARBINARY.writeSlice(out, Slices.wrappedBuffer(compact.toByteArray()));
-        }
+        ThetaSketchStateSerializer.output(state, out);
     }
 }

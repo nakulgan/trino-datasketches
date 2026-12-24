@@ -36,8 +36,9 @@ Read all modified or specified files and check for these categories of bugs:
 - Invalid values should throw `TrinoException(INVALID_FUNCTION_ARGUMENT)` with descriptive messages, not raw `SketchesArgumentException`.
 - `Enum.valueOf()` calls must be wrapped in try/catch.
 
-### 6. JSON output correctness
-- Any manual JSON building must escape all 6 mandatory JSON sequences: `"`, `\`, `\b`, `\f`, `\n`, `\r`, `\t`, and control characters U+0000-U+001F.
+### 6. Corrupt input
+- Every sketch must be decoded through its serializer's `fromSlice`, which runs `SketchValidation` first. The library may allocate from header fields before bounds checks, and an OutOfMemoryError kills a Trino worker.
+- All library calls on user-supplied sketches must be inside `checkInput` or `runChecked`.
 
 ### 7. Trino SPI compliance
 - `@AggregationFunction` classes must have `@InputFunction`, `@CombineFunction`, and `@OutputFunction`.

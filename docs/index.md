@@ -17,7 +17,7 @@ Apache DataSketches probabilistic data structures as Trino SQL functions.
 
 ## Overview
 
-This plugin provides **65 SQL functions** across **8 sketch families** for Trino 479, enabling approximate computations on massive datasets:
+This plugin provides **65 SQL functions** across **8 sketch families** for Trino 484, enabling approximate computations on massive datasets:
 
 | Sketch Family | Use Case |
 |:---|:---|
@@ -35,14 +35,14 @@ This plugin provides **65 SQL functions** across **8 sketch families** for Trino
 Probabilistic data structures (sketches) let you compute approximate answers to queries like "count distinct" or "what's the 99th percentile" in a single pass over the data, using a fraction of the memory that exact computation requires. They are:
 
 - **Mergeable** &mdash; pre-aggregate sketches, then combine them for any time range or dimension
-- **Fast** &mdash; single-pass, no sorting or shuffling needed
-- **Compact** &mdash; a sketch of 10 billion values fits in a few KB
-- **Accurate** &mdash; typical error is 1-3% for cardinality, tighter for quantiles
+- **Fast** &mdash; single pass, no sorting, and only small sketches are shuffled between workers
+- **Compact** &mdash; an HLL sketch of 10 billion values fits in about 2 KB
+- **Accurate** &mdash; typical error is 1-2% with the default settings
 
 ## Compatibility
 
 | Component | Version |
 |:---|:---|
-| Trino | 479 |
-| datasketches-java | 9.0.0 |
-| Java | 21+ |
+| Trino | 484 |
+| datasketches-java | 9.1.0 |
+| Java | 25+ |

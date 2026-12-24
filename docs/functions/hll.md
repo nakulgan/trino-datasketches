@@ -57,7 +57,7 @@ ds_hll_union(sketch, lgK) -> varbinary
 | Parameter | Type | Description |
 |:---|:---|:---|
 | `sketch` | `VARBINARY` | HLL sketch to union |
-| `lgK` | `INTEGER` | Log2 of result sketch size |
+| `lgK` | `INTEGER` | Minimum log2 size of the union (default 12). Cannot restore precision the inputs do not have |
 
 **Example:**
 
@@ -92,7 +92,8 @@ SELECT ds_hll_estimate(ds_hll_sketch(user_id)) FROM events;
 Returns the estimate with upper and lower error bounds.
 
 ```
-ds_hll_estimate_bounds(sketch, numStdDevs) -> array(double)
+ds_hll_estimate_bounds(sketch, numStdDevs)
+    -> row(estimate double, lower_bound double, upper_bound double)
 ```
 
 | Parameter | Type | Description |
@@ -100,13 +101,11 @@ ds_hll_estimate_bounds(sketch, numStdDevs) -> array(double)
 | `sketch` | `VARBINARY` | HLL sketch |
 | `numStdDevs` | `INTEGER` | Number of standard deviations (1, 2, or 3) |
 
-Returns an array of 3 doubles: `[estimate, lower_bound, upper_bound]`.
-
 **Example:**
 
 ```sql
 SELECT ds_hll_estimate_bounds(ds_hll_sketch(user_id), 2) FROM events;
--- Returns: [9987.3, 9712.1, 10268.5]
+-- Returns: {estimate=9987.3, lower_bound=9669.9, upper_bound=10315.7}
 ```
 
 ### ds_hll_merge
@@ -146,9 +145,11 @@ SELECT ds_hll_stringify(ds_hll_sketch(user_id)) FROM events;
 
 ## Accuracy
 
-| lgK | Relative Error (68% confidence) | Sketch Size |
+Relative error of a merged sketch. A sketch built in a single pass is about 20% more accurate.
+
+| lgK | Relative Error (68% confidence) | Maximum Size |
 |:---|:---|:---|
-| 10 | ~3.1% | ~1 KB |
-| 12 (default) | ~1.6% | ~4 KB |
-| 14 | ~0.8% | ~16 KB |
-| 16 | ~0.4% | ~64 KB |
+| 10 | ~3.2% | ~0.5 KB |
+| 12 (default) | ~1.6% | ~2 KB |
+| 14 | ~0.8% | ~8 KB |
+| 16 | ~0.4% | ~32 KB |

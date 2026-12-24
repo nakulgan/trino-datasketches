@@ -15,7 +15,8 @@ public class TrinoContainer
         extends GenericContainer<TrinoContainer>
 {
     private static final int TRINO_PORT = 8080;
-    private static final String PLUGIN_DIR = "/usr/lib/trino/plugin/datasketches";
+    // Not "datasketches": Trino ships its own plugin there, and a shared folder mixes the classes of both
+    private static final String PLUGIN_DIR = "/usr/lib/trino/plugin/datasketches-functions";
 
     public TrinoContainer(String trinoVersion)
     {
@@ -30,7 +31,7 @@ public class TrinoContainer
     }
 
     /**
-     * Mount the fat plugin jar into the container's datasketches plugin directory.
+     * Mount the fat plugin jar into the container's plugin directory.
      */
     public TrinoContainer withPluginJar(Path jarPath)
     {

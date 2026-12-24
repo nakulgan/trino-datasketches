@@ -1,6 +1,5 @@
 package io.trino.plugin.datasketches.quantiles;
 
-import io.airlift.slice.Slices;
 import io.trino.spi.block.BlockBuilder;
 import io.trino.spi.function.AggregationFunction;
 import io.trino.spi.function.AggregationState;
@@ -10,16 +9,19 @@ import io.trino.spi.function.InputFunction;
 import io.trino.spi.function.OutputFunction;
 import io.trino.spi.function.SqlType;
 import io.trino.spi.type.StandardTypes;
-import io.trino.spi.type.VarbinaryType;
 import org.apache.datasketches.quantiles.QuantilesDoublesSketch;
 import org.apache.datasketches.quantiles.QuantilesDoublesUnion;
 import org.apache.datasketches.quantiles.UpdatableQuantilesDoublesSketch;
+
+import static io.trino.plugin.datasketches.SketchErrors.checkInput;
+import static io.trino.plugin.datasketches.SketchErrors.runChecked;
 
 @AggregationFunction("ds_quantiles_sketch")
 @Description("Creates a classic quantiles DoublesSketch from input data")
 public final class DataToDoublesSketchAggregation
 {
     private static final int DEFAULT_K = 128;
+    static final DoublesSketchStateSerializer SERIALIZER = new DoublesSketchStateSerializer();
 
     private DataToDoublesSketchAggregation() {}
 
@@ -37,17 +39,13 @@ public final class DataToDoublesSketchAggregation
             @SqlType(StandardTypes.DOUBLE) double value,
             @SqlType(StandardTypes.INTEGER) long k)
     {
-        QuantilesDoublesSketch sketch = state.getSketch();
-        if (sketch instanceof UpdatableQuantilesDoublesSketch updatable) {
-            updatable.update(value);
-            return;
+        // Input is only ever applied to sketches created here, never to deserialized ones
+        UpdatableQuantilesDoublesSketch sketch = (UpdatableQuantilesDoublesSketch) state.getSketch();
+        if (sketch == null) {
+            sketch = checkInput(() -> QuantilesDoublesSketch.builder().setK((int) k).build());
         }
-        // Either null or a non-updatable sketch from deserialization
-        UpdatableQuantilesDoublesSketch updatable = QuantilesDoublesSketch.builder()
-                .setK((int) k)
-                .build();
-        updatable.update(value);
-        state.setSketch(updatable);
+        sketch.update(value);
+        state.setSketch(sketch);
     }
 
     @InputFunction
@@ -89,7 +87,16 @@ public final class DataToDoublesSketchAggregation
             @AggregationState DoublesSketchState state,
             @AggregationState DoublesSketchState otherState)
     {
-        QuantilesDoublesSketch other = otherState.getSketch();
+        merge(state, otherState.getSketch());
+    }
+
+    static void merge(DoublesSketchState state, QuantilesDoublesSketch other)
+    {
+        runChecked(() -> mergeUnchecked(state, other));
+    }
+
+    private static void mergeUnchecked(DoublesSketchState state, QuantilesDoublesSketch other)
+    {
         if (other == null) {
             return;
         }
@@ -109,12 +116,6 @@ public final class DataToDoublesSketchAggregation
     @OutputFunction(StandardTypes.VARBINARY)
     public static void output(@AggregationState DoublesSketchState state, BlockBuilder out)
     {
-        QuantilesDoublesSketch sketch = state.getSketch();
-        if (sketch == null) {
-            out.appendNull();
-        }
-        else {
-            VarbinaryType.VARBINARY.writeSlice(out, Slices.wrappedBuffer(sketch.toByteArray()));
-        }
+        SERIALIZER.serialize(state, out);
     }
 }

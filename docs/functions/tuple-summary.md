@@ -23,7 +23,7 @@ DoubleSummary sketches provide cardinality estimation with a single summary doub
 
 ### ds_tuple_summary_sketch
 
-Builds a DoubleSummary sketch. Duplicate keys have their values summed.
+Builds a DoubleSummary sketch. Duplicate keys have their values summed. The size is fixed at 4096 nominal entries (about 1.6% error).
 
 ```
 ds_tuple_summary_sketch(key, value) -> varbinary
@@ -89,10 +89,10 @@ ds_tuple_summary_stringify(sketch) -> varchar
 
 | Property | DoubleSummary | ArrayOfDoubles |
 |:---|:---|:---|
-| Value columns | 1 | 1+ |
+| Value columns | 1 | 1 |
 | Percentile query | Yes | Via `to_quantiles_sketch` |
 | T-test | No | Yes |
 | Means/Variances | No | Yes |
 | Simplicity | Simpler | More powerful |
 
-Use DoubleSummary for simple "one value per key" scenarios where you want direct percentile access. Use ArrayOfDoubles when you need statistical comparisons or multiple value columns.
+Use DoubleSummary for simple "one value per key" scenarios where you want direct percentile access. Use ArrayOfDoubles when you need statistical comparisons.

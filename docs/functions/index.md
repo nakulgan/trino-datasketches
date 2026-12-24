@@ -25,11 +25,14 @@ All sketches are represented as `VARBINARY` in SQL.
 | Find frequent items | `ds_freq_sketch` + `ds_freq_frequent_items` |
 | Compare two distributions (A/B test) | `ds_tuple_doubles_sketch` + `ds_tuple_doubles_ttest` |
 | Compute Jaccard similarity | `ds_theta_sketch` + `ds_theta_similarity` |
-| Merge pre-aggregated sketches | `ds_*_union` (aggregation) or `ds_*_merge` (scalar, pairwise) |
+| Merge pre-aggregated sketches | `ds_*_union` (aggregation) or `ds_*_merge` (pairwise; HLL, Theta, CPC and Tuple ArrayOfDoubles) |
 
 ## Conventions
 
 - **NULL sketch arguments** to scalar functions return `NULL`
 - **NULL input values** in aggregation functions are silently skipped
+- **Corrupt sketches, sketches of another family and out-of-range parameters** fail the query with an `Invalid sketch or argument` error
+- **Estimates with bounds** are returned as `ROW(estimate, lower_bound, upper_bound)`, so you can write `ds_hll_estimate_bounds(sketch, 2).lower_bound`
+- **`union` and `intersect`** aggregate over rows; **`merge`, `intersection` and `exclude`** take two sketches
 - All sketches support a `ds_*_stringify` function that returns a human-readable summary
 - Accuracy parameters (`lgK`, `k`, `nominalEntries`) trade memory for precision &mdash; higher values = more accurate but larger sketches

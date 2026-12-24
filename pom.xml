@@ -10,10 +10,8 @@
     <packaging>jar</packaging>
 
     <properties>
-        <maven.compiler.source>21</maven.compiler.source>
-        <maven.compiler.target>21</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <trino.version>479</trino.version>
+        <trino.version>484</trino.version>
     </properties>
 
     <dependencies>
@@ -21,13 +19,7 @@
         <dependency>
             <groupId>org.apache.datasketches</groupId>
             <artifactId>datasketches-java</artifactId>
-            <version>9.0.0</version>
-        </dependency>
-
-        <dependency>
-            <groupId>com.google.guava</groupId>
-            <artifactId>guava</artifactId>
-            <version>33.3.1-jre</version>
+            <version>9.1.0</version>
         </dependency>
 
         <dependency>
@@ -36,49 +28,12 @@
             <version>3.6.1</version>
         </dependency>
 
-        <!--
-            trino-array: provided scope — the Trino runtime supplies this at runtime.
-            Bundling it in the fat jar causes NoSuchMethodError in grouped accumulators
-            due to classloader conflicts between the plugin's copy and the runtime's copy.
-        -->
-        <dependency>
-            <groupId>io.trino</groupId>
-            <artifactId>trino-array</artifactId>
-            <version>${trino.version}</version>
-            <scope>provided</scope>
-        </dependency>
-
-        <!-- Provided scope: supplied by the Trino runtime -->
+        <!-- Provided scope: supplied by the Trino runtime, including airlift slice -->
         <dependency>
             <groupId>io.trino</groupId>
             <artifactId>trino-spi</artifactId>
             <version>${trino.version}</version>
             <scope>provided</scope>
-        </dependency>
-
-        <dependency>
-            <groupId>io.airlift</groupId>
-            <artifactId>slice</artifactId>
-            <version>2.3</version>
-            <scope>provided</scope>
-        </dependency>
-
-        <!--
-            trino-main is needed only for InternalFunctionBundle at compile time.
-            All transitive deps are excluded to avoid classpath conflicts; the
-            real trino-main is present at runtime inside the Trino server.
-        -->
-        <dependency>
-            <groupId>io.trino</groupId>
-            <artifactId>trino-main</artifactId>
-            <version>${trino.version}</version>
-            <scope>provided</scope>
-            <exclusions>
-                <exclusion>
-                    <groupId>*</groupId>
-                    <artifactId>*</artifactId>
-                </exclusion>
-            </exclusions>
         </dependency>
 
         <!-- Test scope -->
@@ -107,14 +62,7 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers</artifactId>
-            <version>1.20.4</version>
-            <scope>test</scope>
-        </dependency>
-
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>junit-jupiter</artifactId>
-            <version>1.20.4</version>
+            <version>2.0.5</version>
             <scope>test</scope>
         </dependency>
 
@@ -133,8 +81,7 @@
                 <artifactId>maven-compiler-plugin</artifactId>
                 <version>3.12.1</version>
                 <configuration>
-                    <source>21</source>
-                    <target>21</target>
+                    <release>25</release>
                 </configuration>
             </plugin>
 
@@ -146,6 +93,8 @@
                     <argLine>
                         --add-opens=java.base/java.lang=ALL-UNNAMED
                         --add-opens=java.base/java.nio=ALL-UNNAMED
+                        -Djdk.attach.allowAttachSelf=true
+                        -Djol.skipHotspotSAAttach=true
                     </argLine>
                     <excludes>
                         <exclude>**/*IT.java</exclude>
@@ -155,11 +104,7 @@
             </plugin>
 
             <!--
-                Integration tests (Testcontainers / Docker).
-                Run with: mvn failsafe:integration-test failsafe:verify
-                Not bound to the default lifecycle because provided-scope
-                Trino jars (compiled for Java 25) cause JUnit discovery to
-                fail when the host JVM is older.
+                Integration tests (Testcontainers / Docker). Run with: mvn verify
             -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -169,17 +114,30 @@
                     <argLine>
                         --add-opens=java.base/java.lang=ALL-UNNAMED
                         --add-opens=java.base/java.nio=ALL-UNNAMED
+                        -Djdk.attach.allowAttachSelf=true
+                        -Djol.skipHotspotSAAttach=true
                     </argLine>
+                    <systemPropertyVariables>
+                        <trino.version>${trino.version}</trino.version>
+                    </systemPropertyVariables>
                     <includes>
                         <include>**/*IT.java</include>
                     </includes>
                 </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
 
             <!--
                 Fat jar for deployment into a Trino plugin directory.
-                Includes: datasketches-java, guava, commons-math3, trino-array.
-                Excludes: trino-spi, slice, trino-main (provided at runtime by Trino).
+                Includes: datasketches-java, commons-math3.
+                Excludes: trino-spi, slice (provided at runtime by Trino).
             -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

@@ -2,8 +2,8 @@ package io.trino.plugin.datasketches.cpc;
 
 import io.airlift.slice.Slice;
 import io.airlift.slice.Slices;
-import io.trino.spi.block.Block;
-import io.trino.spi.block.BlockBuilder;
+import io.trino.plugin.datasketches.EstimateBounds;
+import io.trino.spi.block.SqlRow;
 import io.trino.spi.function.Description;
 import io.trino.spi.function.ScalarFunction;
 import io.trino.spi.function.SqlNullable;
@@ -12,6 +12,8 @@ import io.trino.spi.type.StandardTypes;
 import org.apache.datasketches.cpc.CpcSketch;
 import org.apache.datasketches.cpc.CpcUnion;
 
+import static io.trino.plugin.datasketches.EstimateBounds.estimateBounds;
+import static io.trino.plugin.datasketches.SketchErrors.checkInput;
 import static io.trino.spi.type.DoubleType.DOUBLE;
 
 public final class CpcSketchScalarFunctions
@@ -27,30 +29,27 @@ public final class CpcSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        return CpcSketch.heapify(sketch.getBytes()).getEstimate();
+        return checkInput(() -> CpcSketchStateSerializer.fromSlice(sketch).getEstimate());
     }
 
     @ScalarFunction("ds_cpc_estimate_bounds")
     @Description("Gets the estimate with upper and lower error bounds from a CPC sketch")
-    @SqlType("array(double)")
+    @SqlType(EstimateBounds.TYPE)
     @SqlNullable
-    public static Block cpcEstimateBounds(
+    public static SqlRow cpcEstimateBounds(
             @SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketch,
             @SqlType(StandardTypes.INTEGER) long kappa)
     {
         if (sketch == null) {
             return null;
         }
-        CpcSketch cpc = CpcSketch.heapify(sketch.getBytes());
-        double estimate = cpc.getEstimate();
-        double lower = cpc.getLowerBound((int) kappa);
-        double upper = cpc.getUpperBound((int) kappa);
-
-        BlockBuilder builder = DOUBLE.createBlockBuilder(null, 3);
-        DOUBLE.writeDouble(builder, estimate);
-        DOUBLE.writeDouble(builder, lower);
-        DOUBLE.writeDouble(builder, upper);
-        return builder.build();
+        return checkInput(() -> {
+            CpcSketch cpc = CpcSketchStateSerializer.fromSlice(sketch);
+            double estimate = cpc.getEstimate();
+            double lower = cpc.getLowerBound((int) kappa);
+            double upper = cpc.getUpperBound((int) kappa);
+            return estimateBounds(estimate, lower, upper);
+        });
     }
 
     @ScalarFunction("ds_cpc_stringify")
@@ -62,7 +61,7 @@ public final class CpcSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        return Slices.utf8Slice(CpcSketch.heapify(sketch.getBytes()).toString());
+        return checkInput(() -> Slices.utf8Slice(CpcSketchStateSerializer.fromSlice(sketch).toString()));
     }
 
     @ScalarFunction("ds_cpc_merge")
@@ -82,11 +81,13 @@ public final class CpcSketchScalarFunctions
         if (sketch2 == null) {
             return sketch1;
         }
-        CpcSketch cpc1 = CpcSketch.heapify(sketch1.getBytes());
-        CpcSketch cpc2 = CpcSketch.heapify(sketch2.getBytes());
-        CpcUnion union = new CpcUnion(Math.max(cpc1.getLgK(), cpc2.getLgK()));
-        union.update(cpc1);
-        union.update(cpc2);
-        return Slices.wrappedBuffer(union.getResult().toByteArray());
+        return checkInput(() -> {
+            CpcSketch cpc1 = CpcSketchStateSerializer.fromSlice(sketch1);
+            CpcSketch cpc2 = CpcSketchStateSerializer.fromSlice(sketch2);
+            CpcUnion union = new CpcUnion(Math.max(cpc1.getLgK(), cpc2.getLgK()));
+            union.update(cpc1);
+            union.update(cpc2);
+            return Slices.wrappedBuffer(union.getResult().toByteArray());
+        });
     }
 }

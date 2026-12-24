@@ -1,16 +1,33 @@
 package io.trino.plugin.datasketches;
 
+import com.sun.management.ThreadMXBean;
 import io.airlift.slice.Slice;
 import io.airlift.slice.Slices;
 import io.trino.plugin.datasketches.cpc.CpcSketchScalarFunctions;
 import io.trino.plugin.datasketches.frequencies.FrequencySketchScalarFunctions;
+import io.trino.plugin.datasketches.frequencies.FrequencyStringsSketchState;
+import io.trino.plugin.datasketches.frequencies.FrequencyStringsSketchStateFactory;
+import io.trino.plugin.datasketches.frequencies.UnionFrequencyStringsSketchAggregation;
+import io.trino.plugin.datasketches.hll.DataToHllSketchAggregation;
 import io.trino.plugin.datasketches.hll.HllSketchScalarFunctions;
+import io.trino.plugin.datasketches.hll.HllSketchState;
+import io.trino.plugin.datasketches.hll.HllSketchStateFactory;
+import io.trino.plugin.datasketches.hll.UnionHllSketchAggregation;
 import io.trino.plugin.datasketches.kll.KllDoublesSketchScalarFunctions;
 import io.trino.plugin.datasketches.quantiles.DoublesSketchScalarFunctions;
+import io.trino.plugin.datasketches.theta.DataToThetaSketchAggregation;
 import io.trino.plugin.datasketches.theta.ThetaSketchScalarFunctions;
+import io.trino.plugin.datasketches.theta.ThetaSketchState;
+import io.trino.plugin.datasketches.theta.ThetaSketchStateFactory;
+import io.trino.plugin.datasketches.theta.ThetaSketchStateSerializer;
 import io.trino.plugin.datasketches.tuple.ArrayOfDoublesSketchScalarFunctions;
 import io.trino.plugin.datasketches.tuple.DoubleSummarySketchScalarFunctions;
+import io.trino.spi.TrinoException;
 import io.trino.spi.block.Block;
+import io.trino.spi.block.BlockBuilder;
+import io.trino.spi.block.RowBlock;
+import io.trino.spi.block.SqlRow;
+import io.trino.spi.function.GroupedAccumulatorState;
 import org.apache.datasketches.common.ArrayOfStringsSerDe;
 import org.apache.datasketches.cpc.CpcSketch;
 import org.apache.datasketches.frequencies.FrequentItemsSketch;
@@ -21,13 +38,24 @@ import org.apache.datasketches.quantiles.UpdatableQuantilesDoublesSketch;
 import org.apache.datasketches.theta.UpdatableThetaSketch;
 import org.apache.datasketches.tuple.adouble.DoubleSummary;
 import org.apache.datasketches.tuple.adouble.DoubleTupleSketch;
-import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesSketch;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesUpdatableSketch;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesUpdatableSketchBuilder;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 
+import java.lang.management.ManagementFactory;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
+import java.util.function.Consumer;
+
+import static io.trino.spi.StandardErrorCode.INVALID_FUNCTION_ARGUMENT;
+import static io.trino.spi.type.BigintType.BIGINT;
 import static io.trino.spi.type.DoubleType.DOUBLE;
+import static io.trino.spi.type.VarbinaryType.VARBINARY;
+import static io.trino.spi.type.VarcharType.VARCHAR;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
 public class TestDataSketchesFunctions
@@ -60,12 +88,12 @@ public class TestDataSketchesFunctions
             sketch.update(i);
         }
         Slice bytes = Slices.wrappedBuffer(sketch.toCompactByteArray());
-        Block result = HllSketchScalarFunctions.hllEstimateBounds(bytes, 2);
+        SqlRow result = HllSketchScalarFunctions.hllEstimateBounds(bytes, 2);
         assertThat(result).isNotNull();
-        assertThat(result.getPositionCount()).isEqualTo(3);
-        double estimate = DOUBLE.getDouble(result, 0);
-        double lower = DOUBLE.getDouble(result, 1);
-        double upper = DOUBLE.getDouble(result, 2);
+        assertThat(result.getFieldCount()).isEqualTo(3);
+        double estimate = DOUBLE.getDouble(result.getRawFieldBlock(0), result.getRawIndex());
+        double lower = DOUBLE.getDouble(result.getRawFieldBlock(1), result.getRawIndex());
+        double upper = DOUBLE.getDouble(result.getRawFieldBlock(2), result.getRawIndex());
         assertThat(estimate).isCloseTo(1000.0, within(50.0));
         assertThat(lower).isLessThanOrEqualTo(estimate);
         assertThat(upper).isGreaterThanOrEqualTo(estimate);
@@ -172,9 +200,8 @@ public class TestDataSketchesFunctions
         }
         Slice s1 = Slices.wrappedBuffer(sketch1.compact().toByteArray());
         Slice s2 = Slices.wrappedBuffer(sketch2.compact().toByteArray());
-        Block result = ThetaSketchScalarFunctions.thetaSimilarity(s1, s2);
-        assertThat(result).isNotNull();
-        assertThat(DOUBLE.getDouble(result, 1)).isCloseTo(1.0, within(0.05));
+        SqlRow result = ThetaSketchScalarFunctions.thetaSimilarity(s1, s2);
+        assertThat(DOUBLE.getDouble(result.getRawFieldBlock(0), result.getRawIndex())).isCloseTo(1.0, within(0.05));
     }
 
     // === KLL Tests ===
@@ -261,12 +288,12 @@ public class TestDataSketchesFunctions
             sketch.update(i);
         }
         Slice bytes = Slices.wrappedBuffer(sketch.toByteArray());
-        Block result = CpcSketchScalarFunctions.cpcEstimateBounds(bytes, 2);
+        SqlRow result = CpcSketchScalarFunctions.cpcEstimateBounds(bytes, 2);
         assertThat(result).isNotNull();
-        assertThat(result.getPositionCount()).isEqualTo(3);
-        double estimate = DOUBLE.getDouble(result, 0);
-        double lower = DOUBLE.getDouble(result, 1);
-        double upper = DOUBLE.getDouble(result, 2);
+        assertThat(result.getFieldCount()).isEqualTo(3);
+        double estimate = DOUBLE.getDouble(result.getRawFieldBlock(0), result.getRawIndex());
+        double lower = DOUBLE.getDouble(result.getRawFieldBlock(1), result.getRawIndex());
+        double upper = DOUBLE.getDouble(result.getRawFieldBlock(2), result.getRawIndex());
         assertThat(estimate).isCloseTo(1000.0, within(50.0));
         assertThat(lower).isLessThanOrEqualTo(estimate);
         assertThat(upper).isGreaterThanOrEqualTo(estimate);
@@ -384,11 +411,11 @@ public class TestDataSketchesFunctions
         ArrayOfStringsSerDe serde = new ArrayOfStringsSerDe();
         Slice bytes = Slices.wrappedBuffer(sketch.toByteArray(serde));
 
-        Slice result = FrequencySketchScalarFunctions.freqFrequentItems(
+        Block result = FrequencySketchScalarFunctions.freqFrequentItems(
                 bytes, Slices.utf8Slice("NO_FALSE_POSITIVES"));
-        assertThat(result).isNotNull();
-        String json = result.toStringUtf8();
-        assertThat(json).contains("hot_item");
+        SqlRow first = ((RowBlock) result).getRow(0);
+        assertThat(VARCHAR.getSlice(first.getRawFieldBlock(0), first.getRawIndex()).toStringUtf8()).isEqualTo("hot_item");
+        assertThat(BIGINT.getLong(first.getRawFieldBlock(1), first.getRawIndex())).isGreaterThanOrEqualTo(10_000);
     }
 
     @Test
@@ -563,5 +590,247 @@ public class TestDataSketchesFunctions
     {
         DataSketchesPlugin plugin = new DataSketchesPlugin();
         assertThat(plugin.getFunctions()).hasSize(25);
+    }
+
+    // === Accumulator state and regression tests ===
+
+    @Test
+    public void testGroupedStateTracksGroupsAndMemory()
+    {
+        HllSketchState state = new HllSketchStateFactory().createGroupedState();
+        GroupedAccumulatorState grouped = (GroupedAccumulatorState) state;
+        int groups = 5000;
+        grouped.ensureCapacity(groups);
+        long empty = state.getEstimatedSize();
+        for (int group = 0; group < groups; group++) {
+            grouped.setGroupId(group);
+            DataToHllSketchAggregation.inputBigint(state, group);
+        }
+        long small = state.getEstimatedSize();
+        assertThat(small).isGreaterThan(empty);
+
+        grouped.setGroupId(42);
+        for (int i = 0; i < 100_000; i++) {
+            DataToHllSketchAggregation.inputBigint(state, i);
+        }
+        // one group grew from a tiny list to a full HLL array
+        assertThat(state.getEstimatedSize() - small).isBetween(1_000L, 10_000L);
+        assertThat(state.getSketch().sketch().getEstimate()).isCloseTo(100_000, within(5_000.0));
+        grouped.setGroupId(43);
+        assertThat(state.getSketch().sketch().getEstimate()).isCloseTo(1, within(0.01));
+
+        for (int group = 0; group < groups; group++) {
+            grouped.setGroupId(group);
+            state.setSketch(null);
+        }
+        assertThat(state.getEstimatedSize()).isEqualTo(empty);
+    }
+
+    @Test
+    public void testThetaCombineKeepsRequestedPrecision()
+    {
+        ThetaSketchStateFactory factory = new ThetaSketchStateFactory();
+        ThetaSketchStateSerializer serializer = new ThetaSketchStateSerializer();
+        ThetaSketchState result = factory.createSingleState();
+        for (int part = 0; part < 4; part++) {
+            ThetaSketchState partial = factory.createSingleState();
+            for (int i = 0; i < 2500; i++) {
+                DataToThetaSketchAggregation.inputBigintWithSize(partial, part * 2500L + i, 16384);
+            }
+            BlockBuilder builder = VARBINARY.createBlockBuilder(null, 1);
+            serializer.serialize(partial, builder);
+            ThetaSketchState intermediate = factory.createSingleState();
+            serializer.deserialize(builder.build(), 0, intermediate);
+            DataToThetaSketchAggregation.combine(result, intermediate);
+        }
+        // exact below 16384 entries; the old 4096-entry union could only estimate this
+        assertThat(result.getSketch().union().getResult().getEstimate()).isEqualTo(10_000.0);
+    }
+
+    @Test
+    public void testHllUnionGrowsToLargerInput()
+    {
+        // A small lgK=8 sketch arriving first must not cap the precision of a later lgK=14 one
+        HllSketch large = new HllSketch(14);
+        for (int i = 0; i < 100_000; i++) {
+            large.update(i);
+        }
+        HllSketchState state = new HllSketchStateFactory().createSingleState();
+        for (HllSketch sketch : List.of(smallHll(1), smallHll(2), large)) {
+            UnionHllSketchAggregation.inputWithK(state, Slices.wrappedBuffer(sketch.toCompactByteArray()), 8);
+        }
+        assertThat(state.getSketch().union().getResult().getLgConfigK()).isEqualTo(14);
+        assertThat(state.getSketch().union().getEstimate()).isCloseTo(100_000, within(3_000.0));
+    }
+
+    private static HllSketch smallHll(long value)
+    {
+        HllSketch sketch = new HllSketch(8);
+        sketch.update(value);
+        return sketch;
+    }
+
+    @Test
+    public void testUtf8BytesHashLikeStrings()
+    {
+        // Values are hashed from raw UTF-8; must match sketches built from Java strings
+        HllSketch strings = new HllSketch(12);
+        HllSketchState state = new HllSketchStateFactory().createSingleState();
+        for (int i = 0; i < 500; i++) {
+            strings.update("é中😀" + i);
+            DataToHllSketchAggregation.inputVarchar(state, Slices.utf8Slice("é中😀" + i));
+        }
+        assertThat(state.getSketch().sketch().toCompactByteArray()).isEqualTo(strings.toCompactByteArray());
+    }
+
+    @Test
+    public void testBadInputIsUserError()
+    {
+        Slice garbage = Slices.wrappedBuffer(new byte[] {1, 2, 3});
+        Slice kll = Slices.wrappedBuffer(kllOf(1, 2, 3).toByteArray());
+        Slice theta = Slices.wrappedBuffer(UpdatableThetaSketch.builder().build().compact().toByteArray());
+        List<ThrowingCallable> calls = List.of(
+                () -> CpcSketchScalarFunctions.cpcEstimate(theta),
+                () -> HllSketchScalarFunctions.hllEstimate(garbage),
+                () -> CpcSketchScalarFunctions.cpcEstimate(garbage),
+                () -> ThetaSketchScalarFunctions.thetaEstimate(garbage),
+                () -> KllDoublesSketchScalarFunctions.kllN(garbage),
+                () -> DoublesSketchScalarFunctions.quantilesN(garbage),
+                () -> FrequencySketchScalarFunctions.freqStringify(garbage),
+                () -> ArrayOfDoublesSketchScalarFunctions.tupleEstimate(garbage),
+                () -> DoubleSummarySketchScalarFunctions.summaryEstimate(garbage),
+                () -> KllDoublesSketchScalarFunctions.kllQuantile(kll, 1.5),
+                () -> DoubleSummarySketchScalarFunctions.summaryPercentile(garbage, 101));
+        for (ThrowingCallable call : calls) {
+            assertThatThrownBy(call)
+                    .isInstanceOfSatisfying(TrinoException.class, e ->
+                            assertThat(e.getErrorCode()).isEqualTo(INVALID_FUNCTION_ARGUMENT.toErrorCode()));
+        }
+    }
+
+    @Test
+    public void testEmptySketchesReturnNull()
+    {
+        Slice kll = Slices.wrappedBuffer(kllOf().toByteArray());
+        assertThat(KllDoublesSketchScalarFunctions.kllQuantile(kll, 0.5)).isNull();
+        assertThat(KllDoublesSketchScalarFunctions.kllRank(kll, 1)).isNull();
+        assertThat(KllDoublesSketchScalarFunctions.kllN(kll)).isZero();
+        Slice quantiles = Slices.wrappedBuffer(QuantilesDoublesSketch.builder().build().toByteArray());
+        assertThat(DoublesSketchScalarFunctions.quantilesQuantile(quantiles, 0.5)).isNull();
+        Slice tuple = Slices.wrappedBuffer(new ArrayOfDoublesUpdatableSketchBuilder().build().compact().toByteArray());
+        assertThat(ArrayOfDoublesSketchScalarFunctions.tupleMeans(tuple)).isNull();
+        assertThat(ArrayOfDoublesSketchScalarFunctions.tupleVariances(tuple)).isNull();
+    }
+
+    @Test
+    public void testVarianceIsSampleVarianceAndNumericallyStable()
+    {
+        ArrayOfDoublesUpdatableSketch sketch = new ArrayOfDoublesUpdatableSketchBuilder().build();
+        for (int i = 0; i < 4; i++) {
+            // mean of squares minus square of mean loses all significant digits at this magnitude
+            sketch.update(i, new double[] {1e9 + i});
+        }
+        Block variances = ArrayOfDoublesSketchScalarFunctions.tupleVariances(
+                Slices.wrappedBuffer(sketch.compact().toByteArray()));
+        assertThat(DOUBLE.getDouble(variances, 0)).isCloseTo(5.0 / 3, within(1e-6));
+    }
+
+    private static KllDoublesSketch kllOf(double... values)
+    {
+        KllDoublesSketch sketch = KllDoublesSketch.newHeapInstance();
+        for (double value : values) {
+            sketch.update(value);
+        }
+        return sketch;
+    }
+
+    @Test
+    public void testCorruptSketchesFailCleanly()
+    {
+        HllSketch hll = new HllSketch(12);
+        UpdatableThetaSketch theta = UpdatableThetaSketch.builder().build();
+        CpcSketch cpc = new CpcSketch(11);
+        KllDoublesSketch kll = KllDoublesSketch.newHeapInstance();
+        UpdatableQuantilesDoublesSketch quantiles = QuantilesDoublesSketch.builder().build();
+        FrequentItemsSketch<String> frequencies = new FrequentItemsSketch<>(64);
+        ArrayOfDoublesUpdatableSketch doubles = new ArrayOfDoublesUpdatableSketchBuilder().build();
+        DoubleTupleSketch summary = new DoubleTupleSketch(12, DoubleSummary.Mode.Sum);
+        for (int i = 0; i < 20_000; i++) {
+            hll.update(i);
+            theta.update(i);
+            cpc.update(i);
+            kll.update(i);
+            quantiles.update(i);
+            frequencies.update("item" + i % 90);
+            doubles.update(i, new double[] {i});
+            summary.update(i, (double) i);
+        }
+        assertCorruptionIsContained(hll.toCompactByteArray(), s -> HllSketchScalarFunctions.hllMerge(s, s));
+        assertCorruptionIsContained(theta.compact().toByteArray(), s -> ThetaSketchScalarFunctions.thetaMerge(s, s));
+        assertCorruptionIsContained(theta.compact().toByteArrayCompressed(), s -> ThetaSketchScalarFunctions.thetaMerge(s, s));
+        assertCorruptionIsContained(theta.toByteArray(), s -> ThetaSketchScalarFunctions.thetaMerge(s, s));
+        assertCorruptionIsContained(cpc.toByteArray(), s -> CpcSketchScalarFunctions.cpcMerge(s, s));
+        assertCorruptionIsContained(kll.toByteArray(), s -> KllDoublesSketchScalarFunctions.kllQuantile(s, 0.5));
+        assertCorruptionIsContained(quantiles.toByteArray(), s -> DoublesSketchScalarFunctions.quantilesQuantile(s, 0.5));
+        assertCorruptionIsContained(frequencies.toByteArray(new ArrayOfStringsSerDe()),
+                s -> FrequencySketchScalarFunctions.freqFrequentItems(s, Slices.utf8Slice("NO_FALSE_POSITIVES")));
+        assertCorruptionIsContained(doubles.compact().toByteArray(), s -> ArrayOfDoublesSketchScalarFunctions.tupleMerge(s, s));
+        assertCorruptionIsContained(doubles.toByteArray(), s -> ArrayOfDoublesSketchScalarFunctions.tupleMerge(s, s));
+        assertCorruptionIsContained(summary.compact().toByteArray(), s -> DoubleSummarySketchScalarFunctions.summaryPercentile(s, 50));
+    }
+
+    /**
+     * Corrupt bytes may decode to a wrong answer, but must never allocate wildly (one
+     * OutOfMemoryError kills a Trino worker) or fail with anything but a user error.
+     */
+    private static void assertCorruptionIsContained(byte[] valid, Consumer<Slice> function)
+    {
+        function.accept(Slices.wrappedBuffer(valid));
+        ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        Random random = new Random(42);
+        for (int i = 0; i < 3000; i++) {
+            byte[] corrupt = i % 3 == 0 ? Arrays.copyOf(valid, random.nextInt(valid.length)) : valid.clone();
+            for (int flips = random.nextInt(3); flips >= 0 && corrupt.length > 0; flips--) {
+                int range = i % 2 == 0 ? Math.min(40, corrupt.length) : corrupt.length;
+                corrupt[random.nextInt(range)] = (byte) random.nextInt();
+            }
+            long before = threads.getCurrentThreadAllocatedBytes();
+            try {
+                function.accept(Slices.wrappedBuffer(corrupt));
+            }
+            catch (TrinoException e) {
+                assertThat(e.getErrorCode()).isEqualTo(INVALID_FUNCTION_ARGUMENT.toErrorCode());
+            }
+            assertThat(threads.getCurrentThreadAllocatedBytes() - before).isLessThan(64_000_000);
+        }
+    }
+
+    @Test
+    public void testFrequencyMergeKeepsLargerMap()
+    {
+        for (int[] mapSizes : new int[][] {{8, 1024}, {1024, 8}}) {
+            FrequencyStringsSketchState state = new FrequencyStringsSketchStateFactory().createSingleState();
+            for (int mapSize : mapSizes) {
+                FrequentItemsSketch<String> sketch = new FrequentItemsSketch<>(mapSize);
+                for (int i = 0; i < 500; i++) {
+                    sketch.update("item" + i % (mapSize / 4));
+                }
+                UnionFrequencyStringsSketchAggregation.input(state, Slices.wrappedBuffer(sketch.toByteArray(new ArrayOfStringsSerDe())));
+            }
+            assertThat(state.getSketch().sketch().getMaximumMapCapacity()).isEqualTo(768);
+            assertThat(state.getSketch().sketch().getMaximumError()).isZero();
+        }
+    }
+
+    @Test
+    public void testTTestWithoutVarianceIsNull()
+    {
+        ArrayOfDoublesUpdatableSketch sketch = new ArrayOfDoublesUpdatableSketchBuilder().build();
+        for (int i = 0; i < 10; i++) {
+            sketch.update(i, new double[] {1});
+        }
+        Slice bytes = Slices.wrappedBuffer(sketch.compact().toByteArray());
+        assertThat(ArrayOfDoublesSketchScalarFunctions.tupleTTest(bytes, bytes).isNull(0)).isTrue();
+        assertThatThrownBy(() -> ArrayOfDoublesSketchScalarFunctions.tupleToQuantilesSketch(bytes, 1)).isInstanceOf(TrinoException.class);
     }
 }

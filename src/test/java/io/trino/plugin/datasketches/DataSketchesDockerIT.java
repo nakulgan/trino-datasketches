@@ -1,11 +1,14 @@
 package io.trino.plugin.datasketches;
 
+import org.apache.datasketches.common.ArrayOfStringsSerDe;
+import org.apache.datasketches.frequencies.ErrorType;
+import org.apache.datasketches.frequencies.FrequentItemsSketch;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.sql.Connection;
@@ -13,9 +16,13 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
 /**
@@ -35,7 +42,7 @@ public class DataSketchesDockerIT
         Path pluginJar = Paths.get("target/trino-datasketches-plugin.jar").toAbsolutePath();
         assertThat(pluginJar.toFile()).exists();
 
-        trino = new TrinoContainer("479")
+        trino = new TrinoContainer(System.getProperty("trino.version"))
                 .withPluginJar(pluginJar);
         trino.start();
 
@@ -123,6 +130,18 @@ public class DataSketchesDockerIT
                 ResultSet rs = stmt.executeQuery(sql)) {
             assertThat(rs.next()).isTrue();
             return rs.getString(1);
+        }
+    }
+
+    private byte[] queryBytes(String sql)
+            throws SQLException
+    {
+        try (Statement stmt = connection.createStatement();
+                ResultSet rs = stmt.executeQuery(sql)) {
+            assertThat(rs.next()).isTrue();
+            byte[] value = rs.getBytes(1);
+            assertThat(rs.wasNull()).isFalse();
+            return value;
         }
     }
 
@@ -221,7 +240,6 @@ public class DataSketchesDockerIT
             try (ResultSet rs = query(
                     "SELECT ds_hll_estimate_bounds(ds_hll_sketch(user_id), 2) FROM synthetic_data")) {
                 assertThat(rs.next()).isTrue();
-                // Returns an array(double) with [estimate, lower, upper]
                 assertThat(rs.getObject(1)).isNotNull();
             }
         }
@@ -833,6 +851,77 @@ public class DataSketchesDockerIT
         }
 
         @Test
+        void binaryFormatReadableByStandaloneJavaClient()
+                throws SQLException
+        {
+            // Fetch the raw VARBINARY bytes Trino emits for a freq sketch.
+            // synthetic_data has 20 categories × 500 rows each.
+            byte[] sketchBytes = queryBytes(
+                    "SELECT ds_freq_sketch(category) FROM synthetic_data");
+
+            // Deserialize using the canonical datasketches-java public API only.
+            // No Trino classes touched on this side — same call any external
+            // Java client (Spark, batch service, notebook) would make.
+            FrequentItemsSketch<String> external = FrequentItemsSketch.getInstance(
+                    MemorySegment.ofArray(sketchBytes), new ArrayOfStringsSerDe());
+
+            // Every category should have estimate close to 500.
+            assertThat(external.getEstimate("category_0")).isCloseTo(500L, within(100L));
+            assertThat(external.getEstimate("category_19")).isCloseTo(500L, within(100L));
+
+            // Bounds invariant must hold: lower ≤ estimate ≤ upper.
+            long est = external.getEstimate("category_5");
+            assertThat(external.getLowerBound("category_5")).isLessThanOrEqualTo(est);
+            assertThat(external.getUpperBound("category_5")).isGreaterThanOrEqualTo(est);
+
+            // NO_FALSE_POSITIVES retrieval should return all 20 categories
+            // (uniform 500-count distribution → all are heavy hitters).
+            FrequentItemsSketch.Row<String>[] rows = external.getFrequentItems(ErrorType.NO_FALSE_POSITIVES);
+            Set<String> reportedItems = new HashSet<>();
+            for (FrequentItemsSketch.Row<String> row : rows) {
+                reportedItems.add(row.getItem());
+            }
+            for (int i = 0; i < 20; i++) {
+                assertThat(reportedItems).contains("category_" + i);
+            }
+        }
+
+        @Test
+        void crossBoundaryMerge()
+                throws SQLException
+        {
+            // Build half the sketch in Trino (rows where id <= 5000).
+            byte[] trinoBytes = queryBytes(
+                    "SELECT ds_freq_sketch(category) FROM synthetic_data WHERE id <= 5000");
+            FrequentItemsSketch<String> fromTrino = FrequentItemsSketch.getInstance(
+                    MemorySegment.ofArray(trinoBytes), new ArrayOfStringsSerDe());
+
+            // Build the other half in standalone Java with datasketches-java directly.
+            // This is what a Spark job or local batch tool would do.
+            FrequentItemsSketch<String> fromJava = new FrequentItemsSketch<>(64);
+            for (int id = 5001; id <= 10000; id++) {
+                fromJava.update("category_" + (id % 20));
+            }
+
+            // Merge across the boundary — proves the two implementations share
+            // the same internal layout, not just the same wire format.
+            fromTrino.merge(fromJava);
+
+            // Combined sketch should report ~500 per category over the full 10k rows.
+            for (int i = 0; i < 20; i++) {
+                assertThat(fromTrino.getEstimate("category_" + i)).isCloseTo(500L, within(100L));
+            }
+
+            // Re-serialize the merged sketch and verify it still round-trips.
+            // This is the path where the merged result flows back to Trino
+            // (e.g., as a stored Iceberg VARBINARY, then read by another query).
+            byte[] roundTripped = fromTrino.toByteArray(new ArrayOfStringsSerDe());
+            FrequentItemsSketch<String> reread = FrequentItemsSketch.getInstance(
+                    MemorySegment.ofArray(roundTripped), new ArrayOfStringsSerDe());
+            assertThat(reread.getEstimate("category_0")).isCloseTo(500L, within(100L));
+        }
+
+        @Test
         void nullHandling()
                 throws SQLException
         {
@@ -1166,11 +1255,77 @@ public class DataSketchesDockerIT
     // ═════════════════════════════════════════════════════════
 
     @Nested
-    @Disabled("Grouped accumulators fail: Trino's StateCompiler generates bytecode calling " +
-            "ObjectBigArray.<init>(SketchType) but the actual constructor is ObjectBigArray(Object). " +
-            "Fix requires changing all state interfaces to store Slice instead of raw sketch objects.")
     class GroupedAccumulatorTests
     {
+        @Test
+        void everyAggregationMatchesUngroupedResultPerGroup()
+                throws SQLException
+        {
+            // group_id = 7 computed through GROUP BY must equal the same rows aggregated alone
+            String[][] cases = {
+                    {"ds_hll_estimate", "ds_hll_sketch(user_id)", "ds_hll_union"},
+                    {"ds_theta_estimate", "ds_theta_sketch(user_id)", "ds_theta_union"},
+                    {"ds_theta_estimate", "ds_theta_sketch(user_id)", "ds_theta_intersect"},
+                    {"ds_cpc_estimate", "ds_cpc_sketch(user_id)", "ds_cpc_union"},
+                    {"ds_kll_n", "ds_kll_sketch(metric)", "ds_kll_union"},
+                    {"ds_quantiles_n", "ds_quantiles_sketch(metric)", "ds_quantiles_union"},
+                    {"ds_tuple_doubles_estimate", "ds_tuple_doubles_sketch(user_id, metric)", "ds_tuple_doubles_union"},
+                    {"ds_tuple_summary_estimate", "ds_tuple_summary_sketch(user_id, metric)", "ds_tuple_summary_union"},
+            };
+            for (String[] c : cases) {
+                double alone = queryDouble("SELECT " + c[0] + "(" + c[1] + ") FROM synthetic_data WHERE group_id = 7");
+                double grouped = queryDouble("SELECT " + c[0] + "(s) FROM (SELECT group_id, " + c[1] + " s " +
+                        "FROM synthetic_data GROUP BY group_id) WHERE group_id = 7");
+                // two disjoint halves of each group, merged by a grouped union/intersect
+                double merged = queryDouble("SELECT " + c[0] + "(u) FROM (SELECT group_id, " + c[2] + "(s) u FROM (" +
+                        "SELECT group_id, id % 200 AS half, " + c[1] + " s FROM synthetic_data GROUP BY group_id, id % 200" +
+                        ") GROUP BY group_id) WHERE group_id = 7");
+                assertThat(alone).as(c[1]).isCloseTo(100.0, within(3.0));
+                assertThat(grouped).as(c[1]).isCloseTo(alone, within(0.01));
+                boolean intersect = c[2].equals("ds_theta_intersect");
+                assertThat(merged).as(c[2]).isCloseTo(intersect ? 0.0 : 100.0, within(3.0));
+            }
+        }
+
+        @Test
+        void frequencyGroupByCountsExactly()
+                throws SQLException
+        {
+            // ids in group 0 are multiples of 100, so category is always category_0
+            assertThat(queryLong("SELECT ds_freq_estimate(s, 'category_0') FROM (" +
+                    "SELECT group_id, ds_freq_union(s) s FROM (" +
+                    "SELECT group_id, id % 200 AS half, ds_freq_sketch(category) s FROM synthetic_data GROUP BY group_id, id % 200" +
+                    ") GROUP BY group_id) WHERE group_id = 0")).isEqualTo(100L);
+        }
+
+        @Test
+        void manyGroups()
+                throws SQLException
+        {
+            // Forces the grouped state to grow well past its initial capacity
+            try (ResultSet rs = query("SELECT count(*), min(e), max(e) FROM (" +
+                    "SELECT ds_hll_estimate(ds_hll_sketch(v)) e FROM (" +
+                    "SELECT a * 10000 + b AS g, a * 10000 + b + v * 1000000 AS v FROM UNNEST(sequence(0, 9)) t(a) " +
+                    "CROSS JOIN UNNEST(sequence(0, 9999)) u(b) CROSS JOIN UNNEST(ARRAY[1, 2, 3]) w(v)) GROUP BY g)")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getLong(1)).isEqualTo(100_000L);
+                assertThat(rs.getDouble(2)).isCloseTo(3.0, within(0.01));
+                assertThat(rs.getDouble(3)).isCloseTo(3.0, within(0.01));
+            }
+        }
+
+        @Test
+        void thetaKeepsRequestedPrecision()
+                throws SQLException
+        {
+            // 10,000 distinct values fit exactly in 16384 entries, so any error means precision was lost
+            assertThat(queryDouble("SELECT ds_theta_estimate(ds_theta_sketch(user_id, 16384)) FROM synthetic_data"))
+                    .isEqualTo(10000.0);
+            assertThat(queryDouble("SELECT ds_theta_estimate(ds_theta_union(s, 16384)) FROM (" +
+                    "SELECT ds_theta_sketch(user_id, 16384) s FROM synthetic_data GROUP BY group_id)"))
+                    .isEqualTo(10000.0);
+        }
+
         @Test
         void hllSketchGroupBy()
                 throws SQLException
@@ -1999,7 +2154,6 @@ public class DataSketchesDockerIT
                             "    (SELECT ds_theta_sketch(user_id) FROM synthetic_data) AS s2" +
                             ")")) {
                 assertThat(rs.next()).isTrue();
-                // Result is array(double) with [lower, estimate, upper]
                 assertThat(rs.getObject(1)).isNotNull();
             }
         }
@@ -2375,6 +2529,34 @@ public class DataSketchesDockerIT
         }
 
         @Test
+        void boundsHaveTheSameNamedFieldsEverywhere()
+                throws SQLException
+        {
+            for (String function : List.of(
+                    "ds_hll_estimate_bounds(ds_hll_sketch(user_id), 3)",
+                    "ds_theta_estimate_bounds(ds_theta_sketch(user_id), 3)",
+                    "ds_cpc_estimate_bounds(ds_cpc_sketch(user_id), 3)",
+                    "ds_tuple_doubles_estimate_bounds(ds_tuple_doubles_sketch(user_id, metric), 3)")) {
+                assertThat(queryString("SELECT CAST(b.lower_bound < b.estimate AND b.estimate < b.upper_bound " +
+                        "AND 10000 BETWEEN b.lower_bound AND b.upper_bound AS varchar) " +
+                        "FROM (SELECT " + function + " AS b FROM synthetic_data)")).as(function).isEqualTo("true");
+            }
+            // One in three keys is shared
+            assertThat(queryString("SELECT CAST(b.lower_bound < b.estimate AND b.estimate < b.upper_bound " +
+                    "AND 1e0 / 3 BETWEEN b.lower_bound AND b.upper_bound AS varchar) FROM (SELECT ds_theta_similarity(" +
+                    "ds_theta_sketch(id), ds_theta_sketch(id + 5000)) AS b FROM synthetic_data)")).isEqualTo("true");
+        }
+
+        @Test
+        void frequentItemsCanBeUnnested()
+                throws SQLException
+        {
+            assertThat(queryString("SELECT item || ':' || CAST(estimate AS varchar) || ':' || CAST(lower_bound + upper_bound AS varchar) " +
+                    "FROM (SELECT ds_freq_sketch(x) s FROM (VALUES 'a\"\\', 'b', 'a\"\\') t(x)) " +
+                    "CROSS JOIN UNNEST(ds_freq_frequent_items(s, 'NO_FALSE_POSITIVES')) ORDER BY estimate DESC LIMIT 1")).isEqualTo("a\"\\:2:4");
+        }
+
+        @Test
         void frequencyNoFalseNegativesMode()
                 throws SQLException
         {
@@ -2405,19 +2587,31 @@ public class DataSketchesDockerIT
             assertThat(median).isCloseTo(5500.0, within(2000.0));
         }
 
+        @Test
+        void invalidArgumentsAreUserErrors()
+        {
+            assertThrowsSqlException("SELECT ds_hll_sketch(user_id, 99) FROM synthetic_data");
+            assertThrowsSqlException("SELECT ds_cpc_sketch(user_id, 99) FROM synthetic_data");
+            assertThrowsSqlException("SELECT ds_theta_sketch(user_id, 3) FROM synthetic_data");
+            assertThrowsSqlException("SELECT ds_freq_sketch(category, 100) FROM synthetic_data");
+            assertThrowsSqlException("SELECT ds_kll_sketch(metric, 1) FROM synthetic_data");
+            assertThrowsSqlException("SELECT ds_kll_quantile(ds_kll_sketch(metric), 1.5) FROM synthetic_data");
+            assertThrowsSqlException("SELECT ds_kll_cdf(ds_kll_sketch(metric), ARRAY[2e0, 1e0]) FROM synthetic_data");
+            assertThrowsSqlException("SELECT ds_tuple_doubles_to_quantiles_sketch(ds_tuple_doubles_sketch(user_id, metric), 1) FROM synthetic_data");
+            assertThrowsSqlException("SELECT ds_hll_estimate(X'')");
+            assertThrowsSqlException("SELECT ds_theta_union(X'0102')");
+        }
+
         private void assertThrowsSqlException(String sql)
         {
-            try (Statement stmt = connection.createStatement();
-                    ResultSet rs = stmt.executeQuery(sql)) {
-                rs.next();
-                rs.getObject(1);
-                // If we get here, the query didn't fail — which is also acceptable
-                // (some sketch deserializations may not validate type strictly)
-            }
-            catch (SQLException e) {
-                // Expected — wrong sketch type should cause a deserialization error
-                assertThat(e.getMessage()).isNotEmpty();
-            }
+            assertThatThrownBy(() -> {
+                try (ResultSet rs = query(sql)) {
+                    rs.next();
+                }
+            })
+                    .as(sql)
+                    .isInstanceOf(SQLException.class)
+                    .hasMessageMatching("(?s).*(Invalid sketch or argument|Column index must be).*");
         }
     }
 
@@ -2497,12 +2691,12 @@ public class DataSketchesDockerIT
         void emptyStringInput()
                 throws SQLException
         {
-            // Empty strings are valid distinct values
+            // DataSketches ignores empty strings, unlike COUNT(DISTINCT)
             double estimate = queryDouble(
                     "SELECT ds_hll_estimate(ds_hll_sketch(v)) FROM (" +
                             "  VALUES (''), ('a'), ('b'), ('c')" +
                             ") AS t(v)");
-            assertThat(estimate).isCloseTo(4.0, within(1.0));
+            assertThat(estimate).isCloseTo(3.0, within(0.01));
         }
 
         @Test

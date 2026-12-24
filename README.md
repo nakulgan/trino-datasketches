@@ -2,7 +2,7 @@
 
 A [Trino](https://trino.io/) plugin that exposes [Apache DataSketches](https://datasketches.apache.org/) probabilistic data structures as SQL functions. Provides 65 SQL functions across 8 sketch families for cardinality estimation, quantile approximation, frequency estimation, set operations, and more.
 
-**Trino 479** | **datasketches-java 9.0.0** | **Java 21+**
+**Trino 484** | **datasketches-java 9.1.0** | **Java 25+**
 
 ## Sketch Families
 
@@ -32,9 +32,13 @@ This produces a fat jar at `target/trino-datasketches-plugin.jar`.
 Copy the plugin jar into your Trino installation:
 
 ```bash
-mkdir -p /usr/lib/trino/plugin/datasketches
-cp target/trino-datasketches-plugin.jar /usr/lib/trino/plugin/datasketches/
+mkdir -p /usr/lib/trino/plugin/datasketches-functions
+cp target/trino-datasketches-plugin.jar /usr/lib/trino/plugin/datasketches-functions/
 ```
+
+**Use a folder of its own.** Trino 480 and later ship a built-in plugin in `plugin/datasketches`. Copying this jar there mixes the two and makes queries fail with `NoSuchMethodError`. If you installed an earlier version in that folder, move it when you upgrade Trino.
+
+The two work side by side. The built-in one only merges and estimates existing Theta sketches, and both read the same Theta format.
 
 Restart Trino. The `ds_*` functions will be available immediately.
 
@@ -42,9 +46,9 @@ Restart Trino. The `ds_*` functions will be available immediately.
 
 ```bash
 docker run -d --name trino \
-  -v $(pwd)/target/trino-datasketches-plugin.jar:/usr/lib/trino/plugin/datasketches/trino-datasketches-plugin.jar \
+  -v $(pwd)/target/trino-datasketches-plugin.jar:/usr/lib/trino/plugin/datasketches-functions/trino-datasketches-plugin.jar \
   -p 8080:8080 \
-  trinodb/trino:479
+  trinodb/trino:484
 ```
 
 ## Usage Examples
@@ -80,8 +84,8 @@ SELECT ds_kll_quantile(ds_kll_sketch(response_ms), 0.5)  AS p50,
        ds_kll_quantile(ds_kll_sketch(response_ms), 0.99) AS p99
 FROM requests;
 
--- CDF: what fraction of requests are under 100ms?
-SELECT ds_kll_rank(ds_kll_sketch(response_ms), 100.0) AS fraction_under_100ms
+-- CDF: what fraction of requests are at most 100ms?
+SELECT ds_kll_rank(ds_kll_sketch(response_ms), 100.0) AS fraction_up_to_100ms
 FROM requests;
 ```
 
@@ -92,7 +96,7 @@ FROM requests;
 SELECT ds_theta_similarity(
     (SELECT ds_theta_sketch(user_id) FROM page_a_visits),
     (SELECT ds_theta_sketch(user_id) FROM page_b_visits)
-);
+).estimate AS similarity;
 
 -- Users who visited A but not B
 SELECT ds_theta_estimate(
@@ -107,8 +111,9 @@ SELECT ds_theta_estimate(
 
 ```sql
 -- Find the most common search terms
-SELECT ds_freq_frequent_items(ds_freq_sketch(search_term), 'NO_FALSE_POSITIVES')
-FROM searches;
+SELECT item, estimate
+FROM (SELECT ds_freq_sketch(search_term) AS sketch FROM searches)
+CROSS JOIN UNNEST(ds_freq_frequent_items(sketch, 'NO_FALSE_POSITIVES'));
 
 -- Estimate frequency of a specific term
 SELECT ds_freq_estimate(ds_freq_sketch(search_term), 'trino datasketches')
@@ -143,11 +148,13 @@ All sketch functions accept `VARBINARY` sketch arguments (the serialized sketch)
 | Function | Parameter | Default | Description |
 |---|---|---|---|
 | `ds_hll_sketch` | `lgK` | 12 | Log2 of sketch size (4-21) |
-| `ds_cpc_sketch` | `lgK` | 11 | Log2 of sketch size |
-| `ds_theta_sketch` | `nominalEntries` | 4096 | Nominal number of entries |
+| `ds_cpc_sketch` | `lgK` | 11 | Log2 of sketch size (4-26) |
+| `ds_hll_union`, `ds_cpc_union` | `lgK` | 12, 11 | Minimum log2 size of the result |
+| `ds_theta_sketch` | `nominalEntries` | 4096 | Nominal number of entries, a power of 2 |
+| `ds_theta_union`, `ds_theta_merge` | `nominalEntries` | 4096 | Nominal entries of the result |
 | `ds_kll_sketch` | `k` | 200 | Accuracy parameter |
 | `ds_quantiles_sketch` | `k` | 128 | Accuracy parameter |
-| `ds_freq_sketch` | `maxMapSize` | 64 | Maximum map size |
+| `ds_freq_sketch` | `maxMapSize` | 64 | Maximum map size, a power of 2 |
 
 ## Testing
 
@@ -162,16 +169,20 @@ mvn test
 Requires Docker running locally.
 
 ```bash
-mvn package -DskipTests
-mvn failsafe:integration-test failsafe:verify
+mvn verify
 ```
 
-The integration test suite (174 tests) starts a real Trino 479 container via Testcontainers, loads the plugin, generates synthetic data, and validates all 65 SQL functions end-to-end.
+The integration test suite starts a real Trino container (the version set in `pom.xml`) via Testcontainers, loads the plugin, generates synthetic data, and validates all 65 SQL functions end-to-end.
 
-## Known Limitations
+## Good to Know
 
-- **GROUP BY with sketch aggregations is broken** in Trino 479 due to a bytecode generation issue in Trino's `StateCompiler`. Aggregations work correctly without `GROUP BY` (single-group mode). The workaround is to build sketches in separate queries and union them. See `GroupedAccumulatorTests` for details.
+- **Empty strings are ignored** by the HLL, Theta, CPC and Tuple sketches, so distinct counts can be one lower than `COUNT(DISTINCT x)`.
+- **Merging Theta sketches defaults to 4096 nominal entries.** If you built sketches with more, pass the same value to `ds_theta_union(sketch, nominalEntries)` or `ds_theta_merge(a, b, nominalEntries)`, or precision drops to the default.
+- `BIGINT` input to quantile sketches is converted to `DOUBLE`, so values beyond 2^53 lose precision.
+- **Build sketches you want to combine from the same type.** The same ID hashed as `BIGINT`, `DOUBLE` and `VARCHAR` gives three different items, so an overlap between them is 0 and a union counts them separately, without any error. Cast to a common type first.
+- **Other input types need a cast.** For example, `CAST(d AS VARCHAR)` for `DATE`, `UUID` or `CHAR`.
+- **`union` and `intersect` are aggregations over rows; `merge`, `intersection` and `exclude` take two sketches.** To merge two KLL, Quantiles, Frequency or Tuple DoubleSummary sketches, use the `union` aggregation.
 
 ## License
 
-Apache License 2.0
+[Apache License 2.0](LICENSE)

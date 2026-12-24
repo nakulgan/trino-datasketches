@@ -6,18 +6,25 @@ import io.trino.spi.block.Block;
 import io.trino.spi.block.BlockBuilder;
 import io.trino.spi.function.AccumulatorStateSerializer;
 import io.trino.spi.type.Type;
-import io.trino.spi.type.VarbinaryType;
 import org.apache.datasketches.quantiles.QuantilesDoublesSketch;
 
 import java.lang.foreign.MemorySegment;
 
+import static io.trino.plugin.datasketches.SketchErrors.checkInput;
+import static io.trino.spi.type.VarbinaryType.VARBINARY;
+
 public class DoublesSketchStateSerializer
         implements AccumulatorStateSerializer<DoublesSketchState>
 {
+    public static QuantilesDoublesSketch fromSlice(Slice value)
+    {
+        return checkInput(() -> QuantilesDoublesSketch.heapify(MemorySegment.ofArray(value.getBytes())));
+    }
+
     @Override
     public Type getSerializedType()
     {
-        return VarbinaryType.VARBINARY;
+        return VARBINARY;
     }
 
     @Override
@@ -28,16 +35,13 @@ public class DoublesSketchStateSerializer
             out.appendNull();
         }
         else {
-            VarbinaryType.VARBINARY.writeSlice(out, Slices.wrappedBuffer(sketch.toByteArray()));
+            VARBINARY.writeSlice(out, Slices.wrappedBuffer(sketch.toByteArray()));
         }
     }
 
     @Override
     public void deserialize(Block block, int index, DoublesSketchState state)
     {
-        if (!block.isNull(index)) {
-            Slice slice = VarbinaryType.VARBINARY.getSlice(block, index);
-            state.setSketch(QuantilesDoublesSketch.heapify(MemorySegment.ofArray(slice.getBytes())));
-        }
+        state.setSketch(block.isNull(index) ? null : fromSlice(VARBINARY.getSlice(block, index)));
     }
 }

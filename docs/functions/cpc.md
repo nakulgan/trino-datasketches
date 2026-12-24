@@ -44,6 +44,8 @@ ds_cpc_union(sketch) -> varbinary
 ds_cpc_union(sketch, lgK) -> varbinary
 ```
 
+`lgK` is the minimum log2 size of the union (default 11). It cannot restore precision the inputs do not have.
+
 ---
 
 ## Scalar Functions
@@ -61,15 +63,14 @@ ds_cpc_estimate(sketch) -> double
 Returns estimate with error bounds.
 
 ```
-ds_cpc_estimate_bounds(sketch, kappa) -> array(double)
+ds_cpc_estimate_bounds(sketch, kappa)
+    -> row(estimate double, lower_bound double, upper_bound double)
 ```
 
 | Parameter | Type | Description |
 |:---|:---|:---|
 | `sketch` | `VARBINARY` | CPC sketch |
 | `kappa` | `INTEGER` | Number of standard deviations (1, 2, or 3) |
-
-Returns `[estimate, lower_bound, upper_bound]`.
 
 ### ds_cpc_merge
 

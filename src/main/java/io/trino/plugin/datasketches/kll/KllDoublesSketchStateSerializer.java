@@ -2,22 +2,31 @@ package io.trino.plugin.datasketches.kll;
 
 import io.airlift.slice.Slice;
 import io.airlift.slice.Slices;
+import io.trino.plugin.datasketches.SketchValidation;
 import io.trino.spi.block.Block;
 import io.trino.spi.block.BlockBuilder;
 import io.trino.spi.function.AccumulatorStateSerializer;
 import io.trino.spi.type.Type;
-import io.trino.spi.type.VarbinaryType;
 import org.apache.datasketches.kll.KllDoublesSketch;
 
 import java.lang.foreign.MemorySegment;
 
+import static io.trino.plugin.datasketches.SketchErrors.checkInput;
+import static io.trino.spi.type.VarbinaryType.VARBINARY;
+
 public class KllDoublesSketchStateSerializer
         implements AccumulatorStateSerializer<KllDoublesSketchState>
 {
+    public static KllDoublesSketch fromSlice(Slice value)
+    {
+        return checkInput(() -> SketchValidation.checkRetained(
+                KllDoublesSketch.heapify(MemorySegment.ofArray(SketchValidation.kll(value))), value));
+    }
+
     @Override
     public Type getSerializedType()
     {
-        return VarbinaryType.VARBINARY;
+        return VARBINARY;
     }
 
     @Override
@@ -28,16 +37,13 @@ public class KllDoublesSketchStateSerializer
             out.appendNull();
         }
         else {
-            VarbinaryType.VARBINARY.writeSlice(out, Slices.wrappedBuffer(sketch.toByteArray()));
+            VARBINARY.writeSlice(out, Slices.wrappedBuffer(sketch.toByteArray()));
         }
     }
 
     @Override
     public void deserialize(Block block, int index, KllDoublesSketchState state)
     {
-        if (!block.isNull(index)) {
-            Slice slice = VarbinaryType.VARBINARY.getSlice(block, index);
-            state.setSketch(KllDoublesSketch.heapify(MemorySegment.ofArray(slice.getBytes())));
-        }
+        state.setSketch(block.isNull(index) ? null : fromSlice(VARBINARY.getSlice(block, index)));
     }
 }

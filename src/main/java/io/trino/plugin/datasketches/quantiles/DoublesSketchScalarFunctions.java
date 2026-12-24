@@ -13,8 +13,7 @@ import io.trino.spi.type.StandardTypes;
 import org.apache.datasketches.quantiles.QuantilesDoublesSketch;
 import org.apache.datasketches.quantilescommon.QuantileSearchCriteria;
 
-import java.lang.foreign.MemorySegment;
-
+import static io.trino.plugin.datasketches.SketchErrors.checkInput;
 import static io.trino.spi.StandardErrorCode.INVALID_FUNCTION_ARGUMENT;
 import static io.trino.spi.type.DoubleType.DOUBLE;
 
@@ -33,8 +32,13 @@ public final class DoublesSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        return QuantilesDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes()))
-                .getQuantile(rank, QuantileSearchCriteria.INCLUSIVE);
+        return checkInput(() -> {
+            QuantilesDoublesSketch ds = DoublesSketchStateSerializer.fromSlice(sketch);
+            if (ds.isEmpty()) {
+                return null;
+            }
+            return ds.getQuantile(rank, QuantileSearchCriteria.INCLUSIVE);
+        });
     }
 
     @ScalarFunction("ds_quantiles_quantiles")
@@ -48,15 +52,20 @@ public final class DoublesSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        QuantilesDoublesSketch ds = QuantilesDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes()));
-        double[] rankArray = blockToDoubleArray(ranks);
-        double[] quantiles = ds.getQuantiles(rankArray, QuantileSearchCriteria.INCLUSIVE);
+        return checkInput(() -> {
+            QuantilesDoublesSketch ds = DoublesSketchStateSerializer.fromSlice(sketch);
+            if (ds.isEmpty()) {
+                return null;
+            }
+            double[] rankArray = blockToDoubleArray(ranks);
+            double[] quantiles = ds.getQuantiles(rankArray, QuantileSearchCriteria.INCLUSIVE);
 
-        BlockBuilder builder = DOUBLE.createBlockBuilder(null, quantiles.length);
-        for (double q : quantiles) {
-            DOUBLE.writeDouble(builder, q);
-        }
-        return builder.build();
+            BlockBuilder builder = DOUBLE.createBlockBuilder(null, quantiles.length);
+            for (double q : quantiles) {
+                DOUBLE.writeDouble(builder, q);
+            }
+            return builder.build();
+        });
     }
 
     @ScalarFunction("ds_quantiles_rank")
@@ -70,8 +79,13 @@ public final class DoublesSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        return QuantilesDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes()))
-                .getRank(value, QuantileSearchCriteria.INCLUSIVE);
+        return checkInput(() -> {
+            QuantilesDoublesSketch ds = DoublesSketchStateSerializer.fromSlice(sketch);
+            if (ds.isEmpty()) {
+                return null;
+            }
+            return ds.getRank(value, QuantileSearchCriteria.INCLUSIVE);
+        });
     }
 
     @ScalarFunction("ds_quantiles_cdf")
@@ -85,14 +99,19 @@ public final class DoublesSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        QuantilesDoublesSketch ds = QuantilesDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes()));
-        double[] cdf = ds.getCDF(blockToDoubleArray(splitPoints), QuantileSearchCriteria.INCLUSIVE);
+        return checkInput(() -> {
+            QuantilesDoublesSketch ds = DoublesSketchStateSerializer.fromSlice(sketch);
+            if (ds.isEmpty()) {
+                return null;
+            }
+            double[] cdf = ds.getCDF(blockToDoubleArray(splitPoints), QuantileSearchCriteria.INCLUSIVE);
 
-        BlockBuilder builder = DOUBLE.createBlockBuilder(null, cdf.length);
-        for (double v : cdf) {
-            DOUBLE.writeDouble(builder, v);
-        }
-        return builder.build();
+            BlockBuilder builder = DOUBLE.createBlockBuilder(null, cdf.length);
+            for (double v : cdf) {
+                DOUBLE.writeDouble(builder, v);
+            }
+            return builder.build();
+        });
     }
 
     @ScalarFunction("ds_quantiles_pmf")
@@ -106,14 +125,19 @@ public final class DoublesSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        QuantilesDoublesSketch ds = QuantilesDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes()));
-        double[] pmf = ds.getPMF(blockToDoubleArray(splitPoints), QuantileSearchCriteria.INCLUSIVE);
+        return checkInput(() -> {
+            QuantilesDoublesSketch ds = DoublesSketchStateSerializer.fromSlice(sketch);
+            if (ds.isEmpty()) {
+                return null;
+            }
+            double[] pmf = ds.getPMF(blockToDoubleArray(splitPoints), QuantileSearchCriteria.INCLUSIVE);
 
-        BlockBuilder builder = DOUBLE.createBlockBuilder(null, pmf.length);
-        for (double v : pmf) {
-            DOUBLE.writeDouble(builder, v);
-        }
-        return builder.build();
+            BlockBuilder builder = DOUBLE.createBlockBuilder(null, pmf.length);
+            for (double v : pmf) {
+                DOUBLE.writeDouble(builder, v);
+            }
+            return builder.build();
+        });
     }
 
     @ScalarFunction("ds_quantiles_k")
@@ -125,7 +149,7 @@ public final class DoublesSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        return (long) QuantilesDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes())).getK();
+        return checkInput(() -> (long) DoublesSketchStateSerializer.fromSlice(sketch).getK());
     }
 
     @ScalarFunction("ds_quantiles_n")
@@ -137,7 +161,7 @@ public final class DoublesSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        return QuantilesDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes())).getN();
+        return checkInput(() -> DoublesSketchStateSerializer.fromSlice(sketch).getN());
     }
 
     @ScalarFunction("ds_quantiles_stringify")
@@ -149,7 +173,7 @@ public final class DoublesSketchScalarFunctions
         if (sketch == null) {
             return null;
         }
-        return Slices.utf8Slice(QuantilesDoublesSketch.heapify(MemorySegment.ofArray(sketch.getBytes())).toString());
+        return checkInput(() -> Slices.utf8Slice(DoublesSketchStateSerializer.fromSlice(sketch).toString()));
     }
 
     private static double[] blockToDoubleArray(Block block)

@@ -1,7 +1,7 @@
 package io.trino.plugin.datasketches.theta;
 
 import io.airlift.slice.Slice;
-import io.airlift.slice.Slices;
+import io.trino.plugin.datasketches.state.UnionAccumulator;
 import io.trino.spi.block.BlockBuilder;
 import io.trino.spi.function.AggregationFunction;
 import io.trino.spi.function.AggregationState;
@@ -11,14 +11,13 @@ import io.trino.spi.function.InputFunction;
 import io.trino.spi.function.OutputFunction;
 import io.trino.spi.function.SqlType;
 import io.trino.spi.type.StandardTypes;
-import io.trino.spi.type.VarbinaryType;
-import org.apache.datasketches.theta.CompactThetaSketch;
 import org.apache.datasketches.theta.ThetaIntersection;
 import org.apache.datasketches.theta.ThetaSetOperation;
 import org.apache.datasketches.theta.ThetaSketch;
-import org.apache.datasketches.theta.UpdatableThetaSketch;
+import org.apache.datasketches.theta.ThetaUnion;
 
-import java.lang.foreign.MemorySegment;
+import static io.trino.plugin.datasketches.SketchErrors.runChecked;
+import static io.trino.plugin.datasketches.theta.DataToThetaSketchAggregation.DEFAULT_NOMINAL_ENTRIES;
 
 @AggregationFunction("ds_theta_intersect")
 @Description("Computes the intersection of Theta sketches")
@@ -31,16 +30,7 @@ public final class IntersectThetaSketchAggregation
             @AggregationState ThetaSketchState state,
             @SqlType(StandardTypes.VARBINARY) Slice value)
     {
-        ThetaSketch incoming = CompactThetaSketch.heapify(MemorySegment.ofArray(value.getBytes()));
-        ThetaSketch current = state.getSketch();
-        if (current == null) {
-            state.setSketch(incoming);
-            return;
-        }
-        ThetaIntersection intersection = ThetaSetOperation.builder().buildIntersection();
-        intersection.intersect(current);
-        intersection.intersect(incoming);
-        state.setSketch(intersection.getResult());
+        intersect(state, new UnionAccumulator<>(ThetaSketchStateSerializer.fromSlice(value), DEFAULT_NOMINAL_ENTRIES));
     }
 
     @CombineFunction
@@ -48,33 +38,34 @@ public final class IntersectThetaSketchAggregation
             @AggregationState ThetaSketchState state,
             @AggregationState ThetaSketchState otherState)
     {
-        ThetaSketch other = otherState.getSketch();
+        intersect(state, otherState.getSketch());
+    }
+
+    // Nominal entries are irrelevant here: an intersection never grows beyond its inputs
+    private static void intersect(ThetaSketchState state, UnionAccumulator<ThetaSketch, ThetaUnion> other)
+    {
+        runChecked(() -> intersectUnchecked(state, other));
+    }
+
+    private static void intersectUnchecked(ThetaSketchState state, UnionAccumulator<ThetaSketch, ThetaUnion> other)
+    {
         if (other == null) {
             return;
         }
-        ThetaSketch current = state.getSketch();
+        UnionAccumulator<ThetaSketch, ThetaUnion> current = state.getSketch();
         if (current == null) {
             state.setSketch(other);
             return;
         }
         ThetaIntersection intersection = ThetaSetOperation.builder().buildIntersection();
-        intersection.intersect(current);
-        intersection.intersect(other);
-        state.setSketch(intersection.getResult());
+        intersection.intersect(current.sketch());
+        intersection.intersect(other.sketch());
+        state.setSketch(new UnionAccumulator<>(intersection.getResult(), current.size()));
     }
 
     @OutputFunction(StandardTypes.VARBINARY)
     public static void output(@AggregationState ThetaSketchState state, BlockBuilder out)
     {
-        ThetaSketch sketch = state.getSketch();
-        if (sketch == null) {
-            out.appendNull();
-        }
-        else {
-            CompactThetaSketch compact = (sketch instanceof CompactThetaSketch)
-                    ? (CompactThetaSketch) sketch
-                    : ((UpdatableThetaSketch) sketch).compact();
-            VarbinaryType.VARBINARY.writeSlice(out, Slices.wrappedBuffer(compact.toByteArray()));
-        }
+        ThetaSketchStateSerializer.output(state, out);
     }
 }
