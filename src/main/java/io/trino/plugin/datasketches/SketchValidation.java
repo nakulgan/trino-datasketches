@@ -150,6 +150,45 @@ public final class SketchValidation
         return sketch;
     }
 
+    /**
+     * The library checks the format and family with assertions only, which are off in production.
+     */
+    public static byte[] req(Slice value)
+    {
+        int preambleInts = value.getByte(0);
+        int flags = value.getByte(3);
+        int k = value.getShort(4);
+        int levels = value.getUnsignedByte(6);
+        check(value.getByte(1) == 1 && value.getByte(2) == 17 && k >= 4 && k <= 1024);
+        check(preambleInts == (levels > 1 ? 4 : 2) && levels <= 60);
+        boolean empty = (flags & 4) != 0;
+        boolean rawItems = (flags & 16) != 0;
+        check(!empty || levels <= 1);
+        if (levels <= 1 && rawItems && !empty) {
+            check(value.getUnsignedByte(7) <= 4);
+        }
+        else if (!empty) {
+            long offset = levels > 1 ? 24 : 8;
+            long weight = 0;
+            for (int level = 0; level < Math.max(1, levels); level++) {
+                check(offset + 20 <= value.length());
+                long state = value.getLong((int) offset);
+                float sectionSize = value.getFloat((int) offset + 8);
+                int sections = value.getByte((int) offset + 13);
+                int count = value.getInt((int) offset + 16);
+                // Sections start at 3 and double while their size shrinks by sqrt(2), driven by the number of compactions
+                int doublings = Integer.numberOfTrailingZeros(sections);
+                check(sections == 3 << doublings && doublings <= 4 && state >= 0);
+                check(Math.abs(sectionSize - k / Math.pow(2, doublings / 2.0)) < 0.01);
+                check(count >= 0 && offset + 20 + 4L * count <= value.length());
+                weight = Math.addExact(weight, Math.multiplyExact((long) count, 1L << level));
+                offset += 20 + 4L * count;
+            }
+            check(levels <= 1 || weight == value.getLong(8));
+        }
+        return value.getBytes();
+    }
+
     public static byte[] frequencies(Slice value)
     {
         byte[] bytes = value.getBytes();

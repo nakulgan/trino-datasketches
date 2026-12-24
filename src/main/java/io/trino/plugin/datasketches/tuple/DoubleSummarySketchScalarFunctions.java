@@ -8,9 +8,12 @@ import io.trino.spi.function.ScalarFunction;
 import io.trino.spi.function.SqlNullable;
 import io.trino.spi.function.SqlType;
 import io.trino.spi.type.StandardTypes;
+import org.apache.datasketches.tuple.TupleAnotB;
+import org.apache.datasketches.tuple.TupleIntersection;
 import org.apache.datasketches.tuple.TupleSketch;
 import org.apache.datasketches.tuple.TupleSketchIterator;
 import org.apache.datasketches.tuple.adouble.DoubleSummary;
+import org.apache.datasketches.tuple.adouble.DoubleSummarySetOperations;
 
 import java.util.Arrays;
 
@@ -78,5 +81,42 @@ public final class DoubleSummarySketchScalarFunctions
             return null;
         }
         return checkInput(() -> Slices.utf8Slice(DoubleSummarySketchStateSerializer.fromSlice(sketch).toString()));
+    }
+
+    @ScalarFunction("ds_tuple_summary_intersection")
+    @Description("Keeps the keys present in both DoubleSummary tuple sketches and adds up their values")
+    @SqlType(StandardTypes.VARBINARY)
+    @SqlNullable
+    public static Slice summaryIntersection(
+            @SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketch1,
+            @SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketch2)
+    {
+        if (sketch1 == null || sketch2 == null) {
+            return null;
+        }
+        return checkInput(() -> {
+            TupleIntersection<DoubleSummary> intersection = new TupleIntersection<>(
+                    new DoubleSummarySetOperations(DoubleSummary.Mode.Sum, DoubleSummary.Mode.Sum));
+            return Slices.wrappedBuffer(intersection.intersect(DoubleSummarySketchStateSerializer.fromSlice(sketch1), DoubleSummarySketchStateSerializer.fromSlice(sketch2)).toByteArray());
+        });
+    }
+
+    @ScalarFunction("ds_tuple_summary_exclude")
+    @Description("Keeps the keys of the first DoubleSummary tuple sketch that are not in the second, with their values")
+    @SqlType(StandardTypes.VARBINARY)
+    @SqlNullable
+    public static Slice summaryExclude(
+            @SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketchA,
+            @SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketchB)
+    {
+        if (sketchA == null) {
+            return null;
+        }
+        if (sketchB == null) {
+            return sketchA;
+        }
+        return checkInput(() -> {
+            return Slices.wrappedBuffer(TupleAnotB.aNotB(DoubleSummarySketchStateSerializer.fromSlice(sketchA), DoubleSummarySketchStateSerializer.fromSlice(sketchB)).toByteArray());
+        });
     }
 }

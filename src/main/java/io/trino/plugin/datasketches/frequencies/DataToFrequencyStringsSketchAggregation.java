@@ -19,7 +19,7 @@ import static io.trino.plugin.datasketches.SketchErrors.runChecked;
 @Description("Creates a frequent items sketch from input string data")
 public final class DataToFrequencyStringsSketchAggregation
 {
-    private static final int DEFAULT_MAX_MAP_SIZE = 64;
+    static final int DEFAULT_MAX_MAP_SIZE = 64;
     static final FrequencyStringsSketchStateSerializer SERIALIZER = new FrequencyStringsSketchStateSerializer();
 
     private DataToFrequencyStringsSketchAggregation() {}
@@ -38,11 +38,18 @@ public final class DataToFrequencyStringsSketchAggregation
             @SqlType(StandardTypes.VARCHAR) Slice value,
             @SqlType(StandardTypes.INTEGER) long maxMapSize)
     {
-        FrequencyAccumulator accumulator = state.getSketch();
-        if (accumulator == null) {
-            accumulator = checkInput(() -> new FrequencyAccumulator(new FrequentItemsSketch<>((int) maxMapSize)));
-        }
-        accumulator.sketch().update(value.toStringUtf8());
+        update(state, value, 1, maxMapSize);
+    }
+
+    static void update(FrequencyStringsSketchState state, Slice value, long weight, long maxMapSize)
+    {
+        FrequencyAccumulator current = state.getSketch();
+        FrequencyAccumulator accumulator = current != null ? current
+                : checkInput(() -> new FrequencyAccumulator(new FrequentItemsSketch<>((int) maxMapSize)));
+        runChecked(() -> {
+            Math.addExact(accumulator.sketch().getStreamLength(), weight);
+            accumulator.sketch().update(value.toStringUtf8(), weight);
+        });
         accumulator.addItems(1, value.length());
         state.setSketch(accumulator);
     }

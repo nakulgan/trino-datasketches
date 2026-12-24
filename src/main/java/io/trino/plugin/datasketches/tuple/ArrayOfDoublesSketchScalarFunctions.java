@@ -15,6 +15,8 @@ import io.trino.spi.type.StandardTypes;
 import org.apache.commons.math3.stat.StatUtils;
 import org.apache.commons.math3.stat.inference.TTest;
 import org.apache.datasketches.kll.KllDoublesSketch;
+import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesAnotB;
+import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesIntersection;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesSetOperationBuilder;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesSketch;
 import org.apache.datasketches.tuple.arrayofdoubles.ArrayOfDoublesUnion;
@@ -185,9 +187,18 @@ public final class ArrayOfDoublesSketchScalarFunctions
             @SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketch1,
             @SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketch2)
     {
-        if (sketch1 == null && sketch2 == null) {
-            return null;
-        }
+        return tupleMerge(sketch1, sketch2, DataToArrayOfDoublesSketchAggregation.DEFAULT_NOMINAL_ENTRIES);
+    }
+
+    @ScalarFunction("ds_tuple_doubles_merge")
+    @Description("Computes the pairwise union of two ArrayOfDoubles tuple sketches with the given nominal entries")
+    @SqlType(StandardTypes.VARBINARY)
+    @SqlNullable
+    public static Slice tupleMerge(
+            @SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketch1,
+            @SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketch2,
+            @SqlType(StandardTypes.INTEGER) long nominalEntries)
+    {
         if (sketch1 == null) {
             return sketch2;
         }
@@ -198,6 +209,7 @@ public final class ArrayOfDoublesSketchScalarFunctions
             ArrayOfDoublesSketch s1 = ArrayOfDoublesSketchStateSerializer.fromSlice(sketch1);
             ArrayOfDoublesSketch s2 = ArrayOfDoublesSketchStateSerializer.fromSlice(sketch2);
             ArrayOfDoublesUnion union = new ArrayOfDoublesSetOperationBuilder()
+                    .setNominalEntries(DataToArrayOfDoublesSketchAggregation.tableSize(nominalEntries))
                     .setNumberOfValues(s1.getNumValues())
                     .buildUnion();
             union.union(s1);
@@ -231,5 +243,60 @@ public final class ArrayOfDoublesSketchScalarFunctions
             }
             return Slices.wrappedBuffer(kll.toByteArray());
         });
+    }
+
+    @ScalarFunction("ds_tuple_doubles_intersection")
+    @Description("Keeps the keys present in both ArrayOfDoubles tuple sketches and adds up their values")
+    @SqlType(StandardTypes.VARBINARY)
+    @SqlNullable
+    public static Slice tupleIntersection(
+            @SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketch1,
+            @SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketch2)
+    {
+        if (sketch1 == null || sketch2 == null) {
+            return null;
+        }
+        return checkInput(() -> {
+            ArrayOfDoublesSketch s1 = ArrayOfDoublesSketchStateSerializer.fromSlice(sketch1);
+            ArrayOfDoublesIntersection intersection = new ArrayOfDoublesSetOperationBuilder()
+                    .setNumberOfValues(s1.getNumValues())
+                    .buildIntersection();
+            intersection.intersect(s1, null);
+            intersection.intersect(ArrayOfDoublesSketchStateSerializer.fromSlice(sketch2), ArrayOfDoublesSketchScalarFunctions::add);
+            return Slices.wrappedBuffer(intersection.getResult().toByteArray());
+        });
+    }
+
+    @ScalarFunction("ds_tuple_doubles_exclude")
+    @Description("Keeps the keys of the first ArrayOfDoubles tuple sketch that are not in the second, with their values")
+    @SqlType(StandardTypes.VARBINARY)
+    @SqlNullable
+    public static Slice tupleExclude(
+            @SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketchA,
+            @SqlNullable @SqlType(StandardTypes.VARBINARY) Slice sketchB)
+    {
+        if (sketchA == null) {
+            return null;
+        }
+        if (sketchB == null) {
+            return sketchA;
+        }
+        return checkInput(() -> {
+            ArrayOfDoublesSketch a = ArrayOfDoublesSketchStateSerializer.fromSlice(sketchA);
+            ArrayOfDoublesAnotB aNotB = new ArrayOfDoublesSetOperationBuilder()
+                    .setNumberOfValues(a.getNumValues())
+                    .buildAnotB();
+            aNotB.update(a, ArrayOfDoublesSketchStateSerializer.fromSlice(sketchB));
+            return Slices.wrappedBuffer(aNotB.getResult().toByteArray());
+        });
+    }
+
+    private static double[] add(double[] a, double[] b)
+    {
+        double[] sums = new double[a.length];
+        for (int i = 0; i < a.length; i++) {
+            sums[i] = a[i] + b[i];
+        }
+        return sums;
     }
 }

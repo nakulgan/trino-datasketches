@@ -1,6 +1,7 @@
 package io.trino.plugin.datasketches.tuple;
 
 import io.airlift.slice.Slice;
+import io.trino.plugin.datasketches.state.UnionAccumulator;
 import io.trino.spi.block.BlockBuilder;
 import io.trino.spi.function.AggregationFunction;
 import io.trino.spi.function.AggregationState;
@@ -22,7 +23,16 @@ public final class UnionArrayOfDoublesSketchAggregation
             @AggregationState ArrayOfDoublesSketchState state,
             @SqlType(StandardTypes.VARBINARY) Slice value)
     {
-        DataToArrayOfDoublesSketchAggregation.merge(state, DataToArrayOfDoublesSketchAggregation.accumulator(ArrayOfDoublesSketchStateSerializer.fromSlice(value)));
+        inputWithSize(state, value, DataToArrayOfDoublesSketchAggregation.DEFAULT_NOMINAL_ENTRIES);
+    }
+
+    @InputFunction
+    public static void inputWithSize(
+            @AggregationState ArrayOfDoublesSketchState state,
+            @SqlType(StandardTypes.VARBINARY) Slice value,
+            @SqlType(StandardTypes.INTEGER) long nominalEntries)
+    {
+        DataToArrayOfDoublesSketchAggregation.merge(state, new UnionAccumulator<>(ArrayOfDoublesSketchStateSerializer.fromSlice(value), DataToArrayOfDoublesSketchAggregation.tableSize(nominalEntries)));
     }
 
     @CombineFunction
@@ -36,6 +46,6 @@ public final class UnionArrayOfDoublesSketchAggregation
     @OutputFunction(StandardTypes.VARBINARY)
     public static void output(@AggregationState ArrayOfDoublesSketchState state, BlockBuilder out)
     {
-        DataToArrayOfDoublesSketchAggregation.SERIALIZER.serialize(state, out);
+        ArrayOfDoublesSketchStateSerializer.output(state, out);
     }
 }

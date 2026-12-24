@@ -2,7 +2,7 @@
 title: Frequencies Sketch
 layout: default
 parent: Function Reference
-nav_order: 6
+nav_order: 7
 ---
 
 # Frequent Items Sketch Functions
@@ -34,6 +34,34 @@ ds_freq_sketch(value, maxMapSize) -> varbinary
 |:---|:---|:---|
 | `value` | `VARCHAR` | String values to track |
 | `maxMapSize` | `INTEGER` | Maximum internal map size (default 64). Must be a power of 2. Tracks up to 75% of this many items |
+
+### ds_freq_sketch_weighted
+
+Builds a frequency sketch that adds up a weight per item instead of counting rows. Use it to rank items by an amount, such as advertisers by spend.
+
+```
+ds_freq_sketch_weighted(value, weight) -> varbinary
+ds_freq_sketch_weighted(value, weight, maxMapSize) -> varbinary
+```
+
+| Parameter | Type | Description |
+|:---|:---|:---|
+| `value` | `VARCHAR` | String values to track |
+| `weight` | `BIGINT` | Whole number to add, zero or more. For decimal amounts, convert first, for example to cents |
+| `maxMapSize` | `INTEGER` | Same as for `ds_freq_sketch` |
+
+The result works with all the other `ds_freq_*` functions. Estimates and bounds are then sums of weights. Do not merge weighted and unweighted sketches, because the result mixes sums and counts.
+
+**Example:**
+
+```sql
+SELECT item AS user_id, estimate / 100e0 AS revenue
+FROM (
+    SELECT ds_freq_sketch_weighted(CAST(user_id AS VARCHAR), CAST(revenue * 100 AS BIGINT), 1024) AS sketch
+    FROM orders
+)
+CROSS JOIN UNNEST(ds_freq_frequent_items(sketch, 'NO_FALSE_POSITIVES'));
+```
 
 ### ds_freq_union
 
@@ -97,6 +125,8 @@ ds_freq_frequent_items(sketch, errorType)
 
 - `NO_FALSE_POSITIVES`: every returned item is truly frequent (may miss some)
 - `NO_FALSE_NEGATIVES`: every truly frequent item is returned (may include extras)
+
+The result is empty if no item stands out, for example when all items are about equally frequent and there are more of them than the sketch can track. A larger `maxMapSize` tracks more items.
 
 **Example:**
 

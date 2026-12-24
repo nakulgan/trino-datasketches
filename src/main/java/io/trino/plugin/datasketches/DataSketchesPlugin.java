@@ -4,6 +4,7 @@ import io.trino.plugin.datasketches.cpc.CpcSketchScalarFunctions;
 import io.trino.plugin.datasketches.cpc.DataToCpcSketchAggregation;
 import io.trino.plugin.datasketches.cpc.UnionCpcSketchAggregation;
 import io.trino.plugin.datasketches.frequencies.DataToFrequencyStringsSketchAggregation;
+import io.trino.plugin.datasketches.frequencies.DataToWeightedFrequencyStringsSketchAggregation;
 import io.trino.plugin.datasketches.frequencies.FrequencySketchScalarFunctions;
 import io.trino.plugin.datasketches.frequencies.UnionFrequencyStringsSketchAggregation;
 import io.trino.plugin.datasketches.hll.DataToHllSketchAggregation;
@@ -15,6 +16,9 @@ import io.trino.plugin.datasketches.kll.UnionKllDoublesSketchAggregation;
 import io.trino.plugin.datasketches.quantiles.DataToDoublesSketchAggregation;
 import io.trino.plugin.datasketches.quantiles.DoublesSketchScalarFunctions;
 import io.trino.plugin.datasketches.quantiles.UnionDoublesSketchAggregation;
+import io.trino.plugin.datasketches.req.DataToReqSketchAggregation;
+import io.trino.plugin.datasketches.req.ReqSketchScalarFunctions;
+import io.trino.plugin.datasketches.req.UnionReqSketchAggregation;
 import io.trino.plugin.datasketches.theta.DataToThetaSketchAggregation;
 import io.trino.plugin.datasketches.theta.IntersectThetaSketchAggregation;
 import io.trino.plugin.datasketches.theta.ThetaSketchScalarFunctions;
@@ -49,6 +53,10 @@ public class DataSketchesPlugin
                 DataToKllDoublesSketchAggregation.class,
                 UnionKllDoublesSketchAggregation.class,
                 KllDoublesSketchScalarFunctions.class,
+                // REQ sketch functions
+                DataToReqSketchAggregation.class,
+                UnionReqSketchAggregation.class,
+                ReqSketchScalarFunctions.class,
                 // CPC sketch functions
                 DataToCpcSketchAggregation.class,
                 UnionCpcSketchAggregation.class,
@@ -59,6 +67,7 @@ public class DataSketchesPlugin
                 DoublesSketchScalarFunctions.class,
                 // Frequent items sketch functions
                 DataToFrequencyStringsSketchAggregation.class,
+                DataToWeightedFrequencyStringsSketchAggregation.class,
                 UnionFrequencyStringsSketchAggregation.class,
                 FrequencySketchScalarFunctions.class,
                 // Tuple (ArrayOfDoubles) sketch functions

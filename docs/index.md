@@ -17,7 +17,7 @@ Apache DataSketches probabilistic data structures as Trino SQL functions.
 
 ## Overview
 
-This plugin provides **65 SQL functions** across **8 sketch families** for Trino 484, enabling approximate computations on massive datasets:
+This plugin provides **80 SQL functions** across **9 sketch families** for Trino 484, enabling approximate computations on massive datasets:
 
 | Sketch Family | Use Case |
 |:---|:---|
@@ -25,6 +25,7 @@ This plugin provides **65 SQL functions** across **8 sketch families** for Trino
 | [Theta](functions/theta) | Cardinality with set operations (union, intersect, exclude) |
 | [CPC](functions/cpc) | Compact cardinality estimation |
 | [KLL](functions/kll) | Quantile approximation (percentiles, ranks, CDF, PMF) |
+| [REQ](functions/req) | Very accurate extreme percentiles (p99.9 and beyond) |
 | [Quantiles](functions/quantiles) | Classic quantile approximation (DoublesSketch) |
 | [Frequencies](functions/frequencies) | Frequent items / heavy hitters |
 | [Tuple ArrayOfDoubles](functions/tuple-doubles) | Cardinality with associated numeric values |
