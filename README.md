@@ -181,6 +181,16 @@ mvn verify
 
 The integration test suite starts a real Trino container (the version set in `pom.xml`) via Testcontainers, loads the plugin, generates synthetic data, and validates all 65 SQL functions end-to-end.
 
+## Releasing
+
+One-time setup: sign in to [central.sonatype.com](https://central.sonatype.com/) with GitHub to get the `io.github.nakulgan` namespace, publish a GPG public key to `keyserver.ubuntu.com`, and add these repository secrets: `CENTRAL_USERNAME` and `CENTRAL_PASSWORD` (a Central user token), `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE`.
+
+For each release:
+
+1. Set a version without `-SNAPSHOT` in `pom.xml` and merge it.
+2. Push a matching tag, for example `v1.0.0`. The workflow tests, signs and uploads the release.
+3. Check it under Deployments on central.sonatype.com and select **Publish**. A published version can never be changed or removed.
+
 ## Good to Know
 
 - **Empty strings are ignored** by the HLL, Theta, CPC and Tuple sketches, so distinct counts can be one lower than `COUNT(DISTINCT x)`.
