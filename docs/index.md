@@ -10,8 +10,8 @@ nav_order: 1
 Apache DataSketches probabilistic data structures as Trino SQL functions.
 {: .fs-6 .fw-300 }
 
-[Get Started](/trino-datasketch/getting-started){: .btn .btn-primary .fs-5 .mb-4 .mb-md-0 .mr-2 }
-[View on GitHub](https://github.com/nakulgan/trino-datasketch){: .btn .fs-5 .mb-4 .mb-md-0 }
+[Get Started](/trino-datasketches/getting-started){: .btn .btn-primary .fs-5 .mb-4 .mb-md-0 .mr-2 }
+[View on GitHub](https://github.com/nakulgan/trino-datasketches){: .btn .fs-5 .mb-4 .mb-md-0 }
 
 ---
 

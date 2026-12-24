@@ -1,6 +1,6 @@
 title: Trino DataSketches Plugin
 description: Apache DataSketches probabilistic data structures as Trino SQL functions
-baseurl: "/trino-datasketch"
+baseurl: "/trino-datasketches"
 url: "https://nakulgan.github.io"
 
 remote_theme: just-the-docs/just-the-docs@v0.10.0
@@ -11,7 +11,7 @@ permalink: pretty
 
 aux_links:
   "GitHub":
-    - "https://github.com/nakulgan/trino-datasketch"
+    - "https://github.com/nakulgan/trino-datasketches"
 
 nav_sort: case_insensitive
 
