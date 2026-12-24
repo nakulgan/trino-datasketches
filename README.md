@@ -1,8 +1,15 @@
 # Trino DataSketches Plugin
 
+[![CI](https://github.com/nakulgan/trino-datasketches/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nakulgan/trino-datasketches/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![Trino](https://img.shields.io/badge/Trino-484-dd00a1.svg)](https://trino.io/)
+[![Docs](https://img.shields.io/badge/docs-website-informational.svg)](https://nakulgan.github.io/trino-datasketches/)
+
 A [Trino](https://trino.io/) plugin that exposes [Apache DataSketches](https://datasketches.apache.org/) probabilistic data structures as SQL functions. Provides 65 SQL functions across 8 sketch families for cardinality estimation, quantile approximation, frequency estimation, set operations, and more.
 
-**Trino 484** | **datasketches-java 9.1.0** | **Java 25+**
+| Trino | datasketches-java | Java |
+|---|---|---|
+| 484 (also works on 479) | 9.1.0 | 25+ |
 
 ## Sketch Families
 
@@ -186,3 +193,5 @@ The integration test suite starts a real Trino container (the version set in `po
 ## License
 
 [Apache License 2.0](LICENSE)
+
+This is a community plugin. It is not affiliated with or endorsed by the Trino project or the Apache Software Foundation.

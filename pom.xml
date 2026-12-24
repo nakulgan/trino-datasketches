@@ -9,6 +9,35 @@
     <version>1.0-SNAPSHOT</version>
     <packaging>jar</packaging>
 
+    <name>Trino DataSketches Plugin</name>
+    <description>Apache DataSketches as Trino SQL functions: distinct counts, quantiles, frequent items and set operations</description>
+    <url>https://github.com/nakulgan/trino-datasketches</url>
+    <inceptionYear>2026</inceptionYear>
+
+    <licenses>
+        <license>
+            <name>Apache License 2.0</name>
+            <url>https://www.apache.org/licenses/LICENSE-2.0</url>
+        </license>
+    </licenses>
+
+    <developers>
+        <developer>
+            <id>nakulgan</id>
+            <url>https://github.com/nakulgan</url>
+        </developer>
+    </developers>
+
+    <scm>
+        <connection>scm:git:https://github.com/nakulgan/trino-datasketches.git</connection>
+        <url>https://github.com/nakulgan/trino-datasketches</url>
+    </scm>
+
+    <issueManagement>
+        <system>GitHub</system>
+        <url>https://github.com/nakulgan/trino-datasketches/issues</url>
+    </issueManagement>
+
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <trino.version>484</trino.version>
