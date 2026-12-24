@@ -16,6 +16,10 @@ import java.lang.foreign.MemorySegment;
 import static io.trino.plugin.datasketches.SketchErrors.checkInput;
 import static io.trino.spi.type.VarbinaryType.VARBINARY;
 
+/**
+ * Intermediate format: nominal entries (int), then the compact sketch. This never leaves
+ * Trino; {@link #output} writes the plain, portable sketch.
+ */
 public class ArrayOfDoublesSketchStateSerializer
         implements AccumulatorStateSerializer<ArrayOfDoublesSketchState>
 {
@@ -43,13 +47,33 @@ public class ArrayOfDoublesSketchStateSerializer
             out.appendNull();
         }
         else {
-            VARBINARY.writeSlice(out, Slices.wrappedBuffer(result(accumulator).compact().toByteArray()));
+            byte[] sketch = result(accumulator).compact().toByteArray();
+            Slice slice = Slices.allocate(Integer.BYTES + sketch.length);
+            slice.setInt(0, accumulator.size());
+            slice.setBytes(Integer.BYTES, sketch);
+            VARBINARY.writeSlice(out, slice);
         }
     }
 
     @Override
     public void deserialize(Block block, int index, ArrayOfDoublesSketchState state)
     {
-        state.setSketch(block.isNull(index) ? null : DataToArrayOfDoublesSketchAggregation.accumulator(fromSlice(VARBINARY.getSlice(block, index))));
+        if (block.isNull(index)) {
+            state.setSketch(null);
+            return;
+        }
+        Slice slice = VARBINARY.getSlice(block, index);
+        state.setSketch(new UnionAccumulator<>(fromSlice(slice.slice(Integer.BYTES, slice.length() - Integer.BYTES)), slice.getInt(0)));
+    }
+
+    static void output(ArrayOfDoublesSketchState state, BlockBuilder out)
+    {
+        UnionAccumulator<ArrayOfDoublesSketch, ArrayOfDoublesUnion> accumulator = state.getSketch();
+        if (accumulator == null) {
+            out.appendNull();
+        }
+        else {
+            VARBINARY.writeSlice(out, Slices.wrappedBuffer(result(accumulator).compact().toByteArray()));
+        }
     }
 }

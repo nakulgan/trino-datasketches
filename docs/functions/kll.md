@@ -8,7 +8,7 @@ nav_order: 4
 # KLL Sketch Functions
 {: .no_toc }
 
-KLL (Karnin-Lang-Liberty) sketches provide quantile approximation &mdash; compute percentiles, ranks, CDF, and PMF over massive datasets in a single pass. This is the recommended quantile sketch.
+KLL (Karnin-Lang-Liberty) sketches provide quantile approximation &mdash; compute percentiles, ranks, CDF, and PMF over massive datasets in a single pass. This is the recommended quantile sketch for general use. For p99.9 and beyond, see [REQ](req).
 {: .fs-5 }
 
 ## Table of contents

@@ -2,7 +2,7 @@
 title: Tuple ArrayOfDoubles
 layout: default
 parent: Function Reference
-nav_order: 7
+nav_order: 8
 ---
 
 # Tuple ArrayOfDoubles Sketch Functions
@@ -23,16 +23,18 @@ ArrayOfDoubles sketches combine cardinality estimation with associated numeric v
 
 ### ds_tuple_doubles_sketch
 
-Builds a tuple sketch from key-value pairs. Duplicate keys have their values summed. The size is fixed at 4096 nominal entries (about 1.6% error).
+Builds a tuple sketch from key-value pairs. Duplicate keys have their values summed.
 
 ```
 ds_tuple_doubles_sketch(key, value) -> varbinary
+ds_tuple_doubles_sketch(key, value, nominalEntries) -> varbinary
 ```
 
 | Parameter | Type | Description |
 |:---|:---|:---|
 | `key` | `VARCHAR` or `BIGINT` | Key to sketch |
 | `value` | `DOUBLE` | Associated numeric value |
+| `nominalEntries` | `INTEGER` | Nominal entries (default 4096), from 16 to 67,108,864. Rounded up to a power of 2. Higher = more accurate and larger |
 
 ### ds_tuple_doubles_union
 
@@ -40,7 +42,10 @@ Computes the union of multiple tuple sketches.
 
 ```
 ds_tuple_doubles_union(sketch) -> varbinary
+ds_tuple_doubles_union(sketch, nominalEntries) -> varbinary
 ```
+
+The default is 4096. Pass the value the sketches were built with if it is larger, otherwise the result loses precision.
 
 ---
 
@@ -123,7 +128,42 @@ Pairwise union of two tuple sketches.
 
 ```
 ds_tuple_doubles_merge(sketch1, sketch2) -> varbinary
+ds_tuple_doubles_merge(sketch1, sketch2, nominalEntries) -> varbinary
 ```
+
+### ds_tuple_doubles_intersection
+
+Keeps the keys that are in both sketches and adds up their values.
+
+```
+ds_tuple_doubles_intersection(sketch1, sketch2) -> varbinary
+```
+
+### ds_tuple_doubles_exclude
+
+Keeps the keys of `sketchA` that are not in `sketchB`, with their values. Returns `sketchA` if `sketchB` is `NULL`.
+
+```
+ds_tuple_doubles_exclude(sketchA, sketchB) -> varbinary
+```
+
+**Example:**
+
+```sql
+-- Users in both groups, and what they spent in the two groups together
+SELECT ds_tuple_doubles_estimate(shared) AS users,
+       ds_tuple_doubles_estimate(shared) * ds_tuple_doubles_means(shared)[1] AS revenue
+FROM (
+    SELECT ds_tuple_doubles_intersection(
+        ds_tuple_doubles_sketch(user_id, revenue) FILTER (WHERE region = 'US'),
+        ds_tuple_doubles_sketch(user_id, revenue) FILTER (WHERE region = 'EU')
+    ) AS shared
+    FROM orders
+);
+```
+
+{: .tip }
+To keep only the values from sketch `a`, exclude twice: `ds_tuple_doubles_exclude(a, ds_tuple_doubles_exclude(a, b))` returns the keys in both, with the values from `a`.
 
 ### ds_tuple_doubles_to_quantiles_sketch
 

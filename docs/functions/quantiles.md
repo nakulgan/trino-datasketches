@@ -2,7 +2,7 @@
 title: Quantiles Sketch
 layout: default
 parent: Function Reference
-nav_order: 5
+nav_order: 6
 ---
 
 # Quantiles (DoublesSketch) Functions

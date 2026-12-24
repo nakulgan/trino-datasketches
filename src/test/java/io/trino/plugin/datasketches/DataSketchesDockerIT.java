@@ -2416,12 +2416,12 @@ public class DataSketchesDockerIT
             // Verify that ds_* functions are visible in Trino via SHOW FUNCTIONS
             try (Statement stmt = connection.createStatement();
                     ResultSet rs = stmt.executeQuery("SHOW FUNCTIONS LIKE 'ds_%'")) {
-                int count = 0;
+                Set<String> names = new HashSet<>();
                 while (rs.next()) {
-                    count++;
+                    names.add(rs.getString(1));
                 }
-                // Should have many registered function signatures (one per overload)
-                assertThat(count).isGreaterThanOrEqualTo(25);
+                // The number given in the documentation
+                assertThat(names).hasSize(80);
             }
         }
 
@@ -2545,6 +2545,54 @@ public class DataSketchesDockerIT
             assertThat(queryString("SELECT CAST(b.lower_bound < b.estimate AND b.estimate < b.upper_bound " +
                     "AND 1e0 / 3 BETWEEN b.lower_bound AND b.upper_bound AS varchar) FROM (SELECT ds_theta_similarity(" +
                     "ds_theta_sketch(id), ds_theta_sketch(id + 5000)) AS b FROM synthetic_data)")).isEqualTo("true");
+        }
+
+        @Test
+        void groupedReqSketchesMerge()
+                throws SQLException
+        {
+            assertThat(queryDouble("SELECT ds_req_quantile(ds_req_union(s), 0.999) FROM " +
+                    "(SELECT group_id, ds_req_sketch(id) s FROM synthetic_data GROUP BY group_id)")).isCloseTo(9990, within(5.0));
+            assertThat(queryLong("SELECT ds_req_n(ds_req_sketch(metric, 24, false)) FROM synthetic_data")).isEqualTo(10_000);
+        }
+
+        @Test
+        void tupleSetOperationsKeepValues()
+                throws SQLException
+        {
+            String sketches = "(SELECT ds_tuple_doubles_sketch(id, 1e0) FILTER (WHERE id <= 2000) a, ds_tuple_doubles_sketch(id, 10e0) FILTER (WHERE id > 1000 AND id <= 3000) b, " +
+                    "ds_tuple_summary_sketch(id, 1e0) FILTER (WHERE id <= 2000) c, ds_tuple_summary_sketch(id, 10e0) FILTER (WHERE id > 1000 AND id <= 3000) d FROM synthetic_data)";
+            assertThat(queryDouble("SELECT ds_tuple_doubles_estimate(ds_tuple_doubles_intersection(a, b)) * ds_tuple_doubles_means(ds_tuple_doubles_intersection(a, b))[1] FROM " + sketches)).isEqualTo(11_000);
+            assertThat(queryDouble("SELECT ds_tuple_doubles_estimate(ds_tuple_doubles_exclude(a, b)) FROM " + sketches)).isEqualTo(1000);
+            assertThat(queryDouble("SELECT ds_tuple_summary_percentile(ds_tuple_summary_intersection(c, d), 50) FROM " + sketches)).isEqualTo(11);
+            assertThat(queryDouble("SELECT ds_tuple_summary_estimate(ds_tuple_summary_exclude(c, d)) FROM " + sketches)).isEqualTo(1000);
+        }
+
+        @Test
+        void tupleNominalEntriesSurviveMerging()
+                throws SQLException
+        {
+            // Exact below the nominal entries, so any loss of the setting along the way shows
+            for (String family : List.of("ds_tuple_doubles", "ds_tuple_summary")) {
+                String grouped = "(SELECT group_id, " + family + "_sketch(id, metric, 16384) s FROM synthetic_data GROUP BY group_id)";
+                assertThat(queryDouble("SELECT " + family + "_estimate(" + family + "_union(s, 16384)) FROM " + grouped)).isEqualTo(10_000);
+                assertThat(queryDouble("SELECT " + family + "_estimate(" + family + "_sketch(user_id, metric, 16384)) FROM synthetic_data")).isEqualTo(10_000);
+                assertThat(queryDouble("SELECT " + family + "_estimate(" + family + "_union(s)) FROM " + grouped)).isNotEqualTo(10_000).isCloseTo(10_000, within(600.0));
+                assertThrowsSqlException("SELECT " + family + "_sketch(id, metric, 3) FROM synthetic_data");
+            }
+            assertThat(queryDouble("SELECT ds_tuple_doubles_estimate(ds_tuple_doubles_merge(ds_tuple_doubles_sketch(id, 1e0, 16384), " +
+                    "ds_tuple_doubles_sketch(id + 5000, 1e0, 16384), 16384)) FROM synthetic_data")).isEqualTo(15_000);
+        }
+
+        @Test
+        void weightedFrequencyRanksByAmount()
+                throws SQLException
+        {
+            assertThat(queryString("SELECT item || ':' || CAST(estimate AS varchar) FROM " +
+                    "(SELECT ds_freq_sketch_weighted(x, w) s FROM (VALUES ('often', 1), ('often', 1), ('often', 1), ('big', 500)) t(x, w)) " +
+                    "CROSS JOIN UNNEST(ds_freq_frequent_items(s, 'NO_FALSE_POSITIVES')) ORDER BY estimate DESC LIMIT 1")).isEqualTo("big:500");
+            assertThrowsSqlException("SELECT ds_freq_sketch_weighted('a', -1)");
+            assertThrowsSqlException("SELECT ds_req_quantile(ds_kll_sketch(metric), 0.5) FROM synthetic_data");
         }
 
         @Test

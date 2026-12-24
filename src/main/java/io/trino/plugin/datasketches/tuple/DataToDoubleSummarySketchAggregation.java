@@ -18,14 +18,15 @@ import org.apache.datasketches.tuple.adouble.DoubleSummary;
 import org.apache.datasketches.tuple.adouble.DoubleSummarySetOperations;
 import org.apache.datasketches.tuple.adouble.DoubleTupleSketch;
 
+import static io.trino.plugin.datasketches.SketchErrors.checkInput;
 import static io.trino.plugin.datasketches.SketchErrors.runChecked;
+import static io.trino.plugin.datasketches.tuple.DataToArrayOfDoublesSketchAggregation.tableSize;
 
 @AggregationFunction("ds_tuple_summary_sketch")
 @Description("Creates a DoubleSummary tuple sketch from input data with a single double value per key (default: Sum mode)")
 public final class DataToDoubleSummarySketchAggregation
 {
-    private static final int DEFAULT_LG_K = 12;
-    static final DoubleSummarySketchStateSerializer SERIALIZER = new DoubleSummarySketchStateSerializer();
+    static final int DEFAULT_NOMINAL_ENTRIES = 4096;
 
     private DataToDoubleSummarySketchAggregation() {}
 
@@ -35,7 +36,17 @@ public final class DataToDoubleSummarySketchAggregation
             @SqlType(StandardTypes.VARCHAR) Slice key,
             @SqlType(StandardTypes.DOUBLE) double value)
     {
-        UnionAccumulator<TupleSketch<DoubleSummary>, TupleUnion<DoubleSummary>> accumulator = getOrCreate(state);
+        inputVarcharAndSize(state, key, value, DEFAULT_NOMINAL_ENTRIES);
+    }
+
+    @InputFunction
+    public static void inputVarcharAndSize(
+            @AggregationState DoubleSummarySketchState state,
+            @SqlType(StandardTypes.VARCHAR) Slice key,
+            @SqlType(StandardTypes.DOUBLE) double value,
+            @SqlType(StandardTypes.INTEGER) long nominalEntries)
+    {
+        UnionAccumulator<TupleSketch<DoubleSummary>, TupleUnion<DoubleSummary>> accumulator = getOrCreate(state, nominalEntries);
         ((DoubleTupleSketch) accumulator.sketch()).update(key.toStringUtf8(), value);
         state.setSketch(accumulator);
     }
@@ -46,23 +57,35 @@ public final class DataToDoubleSummarySketchAggregation
             @SqlType(StandardTypes.BIGINT) long key,
             @SqlType(StandardTypes.DOUBLE) double value)
     {
-        UnionAccumulator<TupleSketch<DoubleSummary>, TupleUnion<DoubleSummary>> accumulator = getOrCreate(state);
+        inputBigintAndSize(state, key, value, DEFAULT_NOMINAL_ENTRIES);
+    }
+
+    @InputFunction
+    public static void inputBigintAndSize(
+            @AggregationState DoubleSummarySketchState state,
+            @SqlType(StandardTypes.BIGINT) long key,
+            @SqlType(StandardTypes.DOUBLE) double value,
+            @SqlType(StandardTypes.INTEGER) long nominalEntries)
+    {
+        UnionAccumulator<TupleSketch<DoubleSummary>, TupleUnion<DoubleSummary>> accumulator = getOrCreate(state, nominalEntries);
         ((DoubleTupleSketch) accumulator.sketch()).update(key, value);
         state.setSketch(accumulator);
     }
 
     // Input is only ever applied to sketches created here, never after a merge
-    private static UnionAccumulator<TupleSketch<DoubleSummary>, TupleUnion<DoubleSummary>> getOrCreate(DoubleSummarySketchState state)
+    private static UnionAccumulator<TupleSketch<DoubleSummary>, TupleUnion<DoubleSummary>> getOrCreate(DoubleSummarySketchState state, long nominalEntries)
     {
         UnionAccumulator<TupleSketch<DoubleSummary>, TupleUnion<DoubleSummary>> current = state.getSketch();
-        return current != null ? current : accumulator(
-                // Doubling instead of the default 8x growth uses up to 4x less memory for small and medium groups
-                new DoubleTupleSketch(DEFAULT_LG_K, ResizeFactor.X2.lg(), 1.0f, DoubleSummary.Mode.Sum));
-    }
-
-    static UnionAccumulator<TupleSketch<DoubleSummary>, TupleUnion<DoubleSummary>> accumulator(TupleSketch<DoubleSummary> sketch)
-    {
-        return new UnionAccumulator<>(sketch, 1 << DEFAULT_LG_K);
+        if (current != null) {
+            return current;
+        }
+        return checkInput(() -> {
+            int size = tableSize(nominalEntries);
+            return new UnionAccumulator<>(
+                    // Doubling instead of the default 8x growth uses up to 4x less memory for small and medium groups
+                    new DoubleTupleSketch(Integer.numberOfTrailingZeros(size), ResizeFactor.X2.lg(), 1.0f, DoubleSummary.Mode.Sum),
+                    size);
+        });
     }
 
     @CombineFunction
@@ -88,11 +111,12 @@ public final class DataToDoubleSummarySketchAggregation
             state.setSketch(other);
             return;
         }
-        if (current.union() == null) {
-            TupleSketch<DoubleSummary> first = current.sketch().compact();
-            TupleUnion<DoubleSummary> union = new TupleUnion<>(current.size(), new DoubleSummarySetOperations(DoubleSummary.Mode.Sum));
+        int size = Math.max(current.size(), other.size());
+        if (current.union() == null || size > current.size()) {
+            TupleSketch<DoubleSummary> first = DoubleSummarySketchStateSerializer.result(current).compact();
+            TupleUnion<DoubleSummary> union = new TupleUnion<>(size, new DoubleSummarySetOperations(DoubleSummary.Mode.Sum));
             union.union(first);
-            current.startUnion(union, current.size());
+            current.startUnion(union, size);
             current.addMergedEntries(first.getRetainedEntries());
         }
         TupleSketch<DoubleSummary> incoming = DoubleSummarySketchStateSerializer.result(other).compact();
@@ -104,6 +128,6 @@ public final class DataToDoubleSummarySketchAggregation
     @OutputFunction(StandardTypes.VARBINARY)
     public static void output(@AggregationState DoubleSummarySketchState state, BlockBuilder out)
     {
-        SERIALIZER.serialize(state, out);
+        DoubleSummarySketchStateSerializer.output(state, out);
     }
 }

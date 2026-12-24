@@ -5,7 +5,7 @@
 [![Trino](https://img.shields.io/badge/Trino-484-dd00a1.svg)](https://trino.io/)
 [![Docs](https://img.shields.io/badge/docs-website-informational.svg)](https://nakulgan.github.io/trino-datasketches/)
 
-A [Trino](https://trino.io/) plugin that exposes [Apache DataSketches](https://datasketches.apache.org/) probabilistic data structures as SQL functions. Provides 65 SQL functions across 8 sketch families for cardinality estimation, quantile approximation, frequency estimation, set operations, and more.
+A [Trino](https://trino.io/) plugin that exposes [Apache DataSketches](https://datasketches.apache.org/) probabilistic data structures as SQL functions. Provides 80 SQL functions across 9 sketch families for cardinality estimation, quantile approximation, frequency estimation, set operations, and more.
 
 | Trino | datasketches-java | Java |
 |---|---|---|
@@ -19,10 +19,11 @@ A [Trino](https://trino.io/) plugin that exposes [Apache DataSketches](https://d
 | **Theta** | Cardinality + set operations | `ds_theta_sketch`, `ds_theta_union`, `ds_theta_intersect` | `ds_theta_estimate`, `ds_theta_estimate_bounds`, `ds_theta_merge`, `ds_theta_intersection`, `ds_theta_exclude`, `ds_theta_similarity`, `ds_theta_stringify` |
 | **CPC** | Cardinality estimation (compact) | `ds_cpc_sketch`, `ds_cpc_union` | `ds_cpc_estimate`, `ds_cpc_estimate_bounds`, `ds_cpc_merge`, `ds_cpc_stringify` |
 | **KLL** | Quantile approximation | `ds_kll_sketch`, `ds_kll_union` | `ds_kll_quantile`, `ds_kll_quantiles`, `ds_kll_rank`, `ds_kll_cdf`, `ds_kll_pmf`, `ds_kll_n`, `ds_kll_k`, `ds_kll_stringify` |
+| **REQ** | Extreme percentiles (p99.9 and beyond) | `ds_req_sketch`, `ds_req_union` | `ds_req_quantile`, `ds_req_quantiles`, `ds_req_rank`, `ds_req_cdf`, `ds_req_pmf`, `ds_req_n`, `ds_req_k`, `ds_req_stringify` |
 | **Quantiles** | Classic quantile approximation | `ds_quantiles_sketch`, `ds_quantiles_union` | `ds_quantiles_quantile`, `ds_quantiles_quantiles`, `ds_quantiles_rank`, `ds_quantiles_cdf`, `ds_quantiles_pmf`, `ds_quantiles_n`, `ds_quantiles_k`, `ds_quantiles_stringify` |
-| **Frequencies** | Frequent items / heavy hitters | `ds_freq_sketch`, `ds_freq_union` | `ds_freq_estimate`, `ds_freq_lower_bound`, `ds_freq_upper_bound`, `ds_freq_frequent_items`, `ds_freq_stringify` |
-| **Tuple (ArrayOfDoubles)** | Cardinality + associated values | `ds_tuple_doubles_sketch`, `ds_tuple_doubles_union` | `ds_tuple_doubles_estimate`, `ds_tuple_doubles_estimate_bounds`, `ds_tuple_doubles_retained`, `ds_tuple_doubles_means`, `ds_tuple_doubles_variances`, `ds_tuple_doubles_ttest`, `ds_tuple_doubles_merge`, `ds_tuple_doubles_to_quantiles_sketch`, `ds_tuple_doubles_stringify` |
-| **Tuple (DoubleSummary)** | Cardinality + summary value | `ds_tuple_summary_sketch`, `ds_tuple_summary_union` | `ds_tuple_summary_estimate`, `ds_tuple_summary_percentile`, `ds_tuple_summary_stringify` |
+| **Frequencies** | Frequent items / heavy hitters | `ds_freq_sketch`, `ds_freq_sketch_weighted`, `ds_freq_union` | `ds_freq_estimate`, `ds_freq_lower_bound`, `ds_freq_upper_bound`, `ds_freq_frequent_items`, `ds_freq_stringify` |
+| **Tuple (ArrayOfDoubles)** | Cardinality + associated values | `ds_tuple_doubles_sketch`, `ds_tuple_doubles_union` | `ds_tuple_doubles_estimate`, `ds_tuple_doubles_estimate_bounds`, `ds_tuple_doubles_retained`, `ds_tuple_doubles_means`, `ds_tuple_doubles_variances`, `ds_tuple_doubles_ttest`, `ds_tuple_doubles_merge`, `ds_tuple_doubles_intersection`, `ds_tuple_doubles_exclude`, `ds_tuple_doubles_to_quantiles_sketch`, `ds_tuple_doubles_stringify` |
+| **Tuple (DoubleSummary)** | Cardinality + summary value | `ds_tuple_summary_sketch`, `ds_tuple_summary_union` | `ds_tuple_summary_estimate`, `ds_tuple_summary_percentile`, `ds_tuple_summary_intersection`, `ds_tuple_summary_exclude`, `ds_tuple_summary_stringify` |
 
 ## Quick Start
 
@@ -147,7 +148,8 @@ All sketch functions accept `VARBINARY` sketch arguments (the serialized sketch)
 |---|---|
 | HLL, Theta, CPC | `VARCHAR`, `BIGINT`, `DOUBLE` |
 | KLL, Quantiles | `DOUBLE`, `REAL`, `BIGINT` |
-| Frequencies | `VARCHAR` |
+| REQ | `DOUBLE` (stored as `REAL`) |
+| Frequencies | `VARCHAR`, plus a `BIGINT` weight for `ds_freq_sketch_weighted` |
 | Tuple (both) | Key: `VARCHAR` or `BIGINT`, Value: `DOUBLE` |
 
 ### Optional Parameters
@@ -160,8 +162,11 @@ All sketch functions accept `VARBINARY` sketch arguments (the serialized sketch)
 | `ds_theta_sketch` | `nominalEntries` | 4096 | Nominal number of entries, a power of 2 |
 | `ds_theta_union`, `ds_theta_merge` | `nominalEntries` | 4096 | Nominal entries of the result |
 | `ds_kll_sketch` | `k` | 200 | Accuracy parameter |
+| `ds_req_sketch` | `k` | 12 | Accuracy parameter, even, 4-1024 |
+| `ds_req_sketch` | `highRankAccuracy` | true | Most accurate near the maximum (`true`) or minimum (`false`) |
+| `ds_tuple_*_sketch`, `ds_tuple_*_union`, `ds_tuple_doubles_merge` | `nominalEntries` | 4096 | Nominal number of entries, rounded up to a power of 2 |
 | `ds_quantiles_sketch` | `k` | 128 | Accuracy parameter |
-| `ds_freq_sketch` | `maxMapSize` | 64 | Maximum map size, a power of 2 |
+| `ds_freq_sketch`, `ds_freq_sketch_weighted` | `maxMapSize` | 64 | Maximum map size, a power of 2 |
 
 ## Testing
 
@@ -179,7 +184,7 @@ Requires Docker running locally.
 mvn verify
 ```
 
-The integration test suite starts a real Trino container (the version set in `pom.xml`) via Testcontainers, loads the plugin, generates synthetic data, and validates all 65 SQL functions end-to-end.
+The integration test suite starts a real Trino container (the version set in `pom.xml`) via Testcontainers, loads the plugin, generates synthetic data, and validates all 80 SQL functions end-to-end.
 
 ## Releasing
 
@@ -194,11 +199,11 @@ For each release:
 ## Good to Know
 
 - **Empty strings are ignored** by the HLL, Theta, CPC and Tuple sketches, so distinct counts can be one lower than `COUNT(DISTINCT x)`.
-- **Merging Theta sketches defaults to 4096 nominal entries.** If you built sketches with more, pass the same value to `ds_theta_union(sketch, nominalEntries)` or `ds_theta_merge(a, b, nominalEntries)`, or precision drops to the default.
+- **Merging Theta and Tuple sketches defaults to 4096 nominal entries.** If you built sketches with more, pass the same value to `ds_theta_union(sketch, nominalEntries)` or `ds_theta_merge(a, b, nominalEntries)`, or precision drops to the default The Tuple `union` and `merge` functions take the same argument.
 - `BIGINT` input to quantile sketches is converted to `DOUBLE`, so values beyond 2^53 lose precision.
 - **Build sketches you want to combine from the same type.** The same ID hashed as `BIGINT`, `DOUBLE` and `VARCHAR` gives three different items, so an overlap between them is 0 and a union counts them separately, without any error. Cast to a common type first.
 - **Other input types need a cast.** For example, `CAST(d AS VARCHAR)` for `DATE`, `UUID` or `CHAR`.
-- **`union` and `intersect` are aggregations over rows; `merge`, `intersection` and `exclude` take two sketches.** To merge two KLL, Quantiles, Frequency or Tuple DoubleSummary sketches, use the `union` aggregation.
+- **`union` and `intersect` are aggregations over rows; `merge`, `intersection` and `exclude` take two sketches.** To merge two KLL, REQ, Quantiles, Frequency or Tuple DoubleSummary sketches, use the `union` aggregation.
 
 ## License
 

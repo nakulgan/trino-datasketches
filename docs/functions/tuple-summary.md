@@ -2,7 +2,7 @@
 title: Tuple DoubleSummary
 layout: default
 parent: Function Reference
-nav_order: 8
+nav_order: 9
 ---
 
 # Tuple DoubleSummary Sketch Functions
@@ -23,16 +23,18 @@ DoubleSummary sketches provide cardinality estimation with a single summary doub
 
 ### ds_tuple_summary_sketch
 
-Builds a DoubleSummary sketch. Duplicate keys have their values summed. The size is fixed at 4096 nominal entries (about 1.6% error).
+Builds a DoubleSummary sketch. Duplicate keys have their values summed.
 
 ```
 ds_tuple_summary_sketch(key, value) -> varbinary
+ds_tuple_summary_sketch(key, value, nominalEntries) -> varbinary
 ```
 
 | Parameter | Type | Description |
 |:---|:---|:---|
 | `key` | `VARCHAR` or `BIGINT` | Key to sketch |
 | `value` | `DOUBLE` | Summary value (summed on collision) |
+| `nominalEntries` | `INTEGER` | Nominal entries (default 4096), from 16 to 67,108,864. Rounded up to a power of 2. Higher = more accurate and larger |
 
 ### ds_tuple_summary_union
 
@@ -40,7 +42,10 @@ Computes the union of multiple DoubleSummary sketches.
 
 ```
 ds_tuple_summary_union(sketch) -> varbinary
+ds_tuple_summary_union(sketch, nominalEntries) -> varbinary
 ```
+
+The default is 4096. Pass the value the sketches were built with if it is larger, otherwise the result loses precision.
 
 ---
 
@@ -75,6 +80,22 @@ SELECT ds_tuple_summary_percentile(
     ds_tuple_summary_sketch(user_id, amount), 50.0
 ) AS median_spend
 FROM orders;
+```
+
+### ds_tuple_summary_intersection
+
+Keeps the keys that are in both sketches and adds up their values.
+
+```
+ds_tuple_summary_intersection(sketch1, sketch2) -> varbinary
+```
+
+### ds_tuple_summary_exclude
+
+Keeps the keys of `sketchA` that are not in `sketchB`, with their values. Returns `sketchA` if `sketchB` is `NULL`.
+
+```
+ds_tuple_summary_exclude(sketchA, sketchB) -> varbinary
 ```
 
 ### ds_tuple_summary_stringify
