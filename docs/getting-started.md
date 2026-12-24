@@ -130,7 +130,7 @@ mvn verify
 ## Good to Know
 
 - **Empty strings are ignored** by the HLL, Theta, CPC and Tuple sketches, so distinct counts can be one lower than `COUNT(DISTINCT x)`.
-- **Merging Theta and Tuple sketches defaults to 4096 nominal entries.** If you built sketches with more, pass the same value to `ds_theta_union(sketch, nominalEntries)` or `ds_theta_merge(a, b, nominalEntries)`, or precision drops to the default The Tuple `union` and `merge` functions take the same argument.
+- **Merging Theta and Tuple sketches defaults to 4096 nominal entries.** If you built sketches with more, pass the same value to `ds_theta_union(sketch, nominalEntries)` or `ds_theta_merge(a, b, nominalEntries)`, or precision drops to the default. The Tuple `union` and `merge` functions take the same argument.
 - `BIGINT` input to quantile sketches is converted to `DOUBLE`, so values beyond 2^53 lose precision.
 - **Build sketches you want to combine from the same type.** The same ID hashed as `BIGINT`, `DOUBLE` and `VARCHAR` gives three different items, so an overlap between them is 0 and a union counts them separately, without any error. Cast to a common type first.
 - **Other input types need a cast.** For example, `CAST(d AS VARCHAR)` for `DATE`, `UUID` or `CHAR`.

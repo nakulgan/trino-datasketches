@@ -2557,6 +2557,20 @@ public class DataSketchesDockerIT
         }
 
         @Test
+        void reqScalarFunctions()
+                throws SQLException
+        {
+            // The ids are 1 to 10,000
+            String sketch = "(SELECT ds_req_sketch(id) s FROM synthetic_data)";
+            assertThat(queryDouble("SELECT ds_req_rank(s, 9990) FROM " + sketch)).isCloseTo(0.999, within(0.001));
+            assertThat(queryDouble("SELECT ds_req_quantiles(s, ARRAY[0.5, 0.999])[2] FROM " + sketch)).isCloseTo(9990, within(10.0));
+            assertThat(queryDouble("SELECT ds_req_cdf(s, ARRAY[9900e0])[1] FROM " + sketch)).isCloseTo(0.99, within(0.005));
+            assertThat(queryDouble("SELECT ds_req_pmf(s, ARRAY[9900e0])[2] FROM " + sketch)).isCloseTo(0.01, within(0.005));
+            assertThat(queryLong("SELECT ds_req_k(s) FROM " + sketch)).isEqualTo(12);
+            assertThat(queryString("SELECT ds_req_stringify(s) FROM " + sketch)).contains("Relative Error Quantiles");
+        }
+
+        @Test
         void tupleSetOperationsKeepValues()
                 throws SQLException
         {

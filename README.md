@@ -44,11 +44,9 @@ mkdir -p /usr/lib/trino/plugin/datasketches-functions
 cp target/trino-datasketches-plugin.jar /usr/lib/trino/plugin/datasketches-functions/
 ```
 
-**Use a folder of its own.** Trino 480 and later ship a built-in plugin in `plugin/datasketches`. Copying this jar there mixes the two and makes queries fail with `NoSuchMethodError`. If you installed an earlier version in that folder, move it when you upgrade Trino.
+**Use a folder of its own**, not `plugin/datasketches`. Trino 480 and later ship a built-in plugin there, and mixing the two makes queries fail with `NoSuchMethodError`.
 
-The two work side by side. The built-in one only merges and estimates existing Theta sketches, and both read the same Theta format.
-
-Restart Trino. The `ds_*` functions will be available immediately.
+Restart Trino. The `ds_*` functions will be available immediately. See [Getting Started](https://nakulgan.github.io/trino-datasketches/getting-started/) for a walkthrough.
 
 ### Docker
 
@@ -198,12 +196,9 @@ For each release:
 
 ## Good to Know
 
-- **Empty strings are ignored** by the HLL, Theta, CPC and Tuple sketches, so distinct counts can be one lower than `COUNT(DISTINCT x)`.
-- **Merging Theta and Tuple sketches defaults to 4096 nominal entries.** If you built sketches with more, pass the same value to `ds_theta_union(sketch, nominalEntries)` or `ds_theta_merge(a, b, nominalEntries)`, or precision drops to the default The Tuple `union` and `merge` functions take the same argument.
-- `BIGINT` input to quantile sketches is converted to `DOUBLE`, so values beyond 2^53 lose precision.
-- **Build sketches you want to combine from the same type.** The same ID hashed as `BIGINT`, `DOUBLE` and `VARCHAR` gives three different items, so an overlap between them is 0 and a union counts them separately, without any error. Cast to a common type first.
-- **Other input types need a cast.** For example, `CAST(d AS VARCHAR)` for `DATE`, `UUID` or `CHAR`.
-- **`union` and `intersect` are aggregations over rows; `merge`, `intersection` and `exclude` take two sketches.** To merge two KLL, REQ, Quantiles, Frequency or Tuple DoubleSummary sketches, use the `union` aggregation.
+**Build sketches you want to combine from the same type.** The same ID hashed as `BIGINT` and as `VARCHAR` gives two different items, without any error.
+
+Read the [full list](https://nakulgan.github.io/trino-datasketches/getting-started/#good-to-know) before you use sketches in production. It covers merge precision, empty strings and type conversions.
 
 ## License
 
